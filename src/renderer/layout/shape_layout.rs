@@ -708,12 +708,12 @@ impl LayoutEngine {
                 };
                 (eq_x, para_y)
             } else {
-                // [lily] 글자처럼 취급이 아닌 수식은 그림 · 양식 개체처럼 자기 배치를 따른다
-                // (가로 = 단 · 쪽 · 용지 기준 정렬 + 오프셋, 세로 = 문단 · 쪽 · 용지 기준). 종전에는 문단 정렬로만 놓였다.
-                let mut common = eq.common.clone();
-                common.width = crate::renderer::equation::flow_width_hwp(eq);
-                common.height = crate::renderer::equation::flow_height_hwp(eq);
-                self.form_object_origin(&common, col_area, body_area, paper_area, para_y)
+                // [lily] 글자처럼 취급이 아닌 수식은 그림과 같은 배치 틀(`compute_object_position` —
+                // 기준 · 정렬 · 오프셋 · 바깥 여백)을 따른다. 종전에는 문단 정렬로만 놓였다.
+                self.compute_object_position(
+                    &eq.common, eq_w, eq_h, col_area, col_area, body_area, paper_area, para_y,
+                    alignment,
+                )
             };
 
             // 수식 스크립트 → AST → 레이아웃 → SVG 조각

@@ -4173,7 +4173,8 @@ pub(crate) fn layout_picture_band(
 /// `segment_width=가용폭` 을 발행해 HWP 의 저장 기록(열 기준 `column_start=여백`)
 /// 과도, 렌더 프레임이 깎는 상자와도 어긋났다.
 /// [lily] 문단 기준(`VertRelTo::Para` · 위 정렬)으로 앵커된 자리 차지(`TopAndBottom`) 개체 —
-/// 그림 · 도형 · 수식 — 가 글줄에서 비우는 세로 띠 `[top, bottom)`(문단 첫 줄 기준 HWPUNIT, 바깥 여백 포함).
+/// 그림 · 도형 · 수식 — 가 글줄에서 비우는 세로 띠 `[top, bottom)`(문단 첫 줄 기준 HWPUNIT,
+/// 오프셋 아래 위 바깥 여백 + 높이 + 아래 바깥 여백).
 /// 띠가 여럿이면 하나로 합친다. 글자처럼 취급 개체 · 다른 기준 · 다른 배치는 없다.
 pub(crate) fn para_topbottom_float_band_hu(para: &Paragraph) -> Option<(i32, i32)> {
     use crate::model::shape::{TextWrap, VertAlign, VertRelTo};
@@ -4196,9 +4197,14 @@ pub(crate) fn para_topbottom_float_band_hu(para: &Paragraph) -> Option<(i32, i32
         if height <= 0 {
             continue;
         }
-        let offset = common.vertical_offset as i32;
-        let top = (offset - i32::from(common.margin.top)).max(0);
-        let bottom = offset.max(0) + height + i32::from(common.margin.bottom).max(0);
+        // 위 정렬 개체는 문단 위 + 오프셋 + 위 바깥 여백에 놓인다(shape_layout `form_object_origin`).
+        // 글줄은 그 아래 바깥 여백까지 비운다.
+        let offset = (common.vertical_offset as i32).max(0);
+        let top = offset;
+        let bottom = offset
+            + i32::from(common.margin.top).max(0)
+            + height
+            + i32::from(common.margin.bottom).max(0);
         band = Some(match band {
             Some((t, b)) => (t.min(top), b.max(bottom)),
             None => (top, bottom),
