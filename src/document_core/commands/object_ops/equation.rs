@@ -367,11 +367,50 @@ impl DocumentCore {
             cell_idx,
             cell_para_idx,
         )?;
+        let placement_before = (
+            eq.common.treat_as_char,
+            eq.common.text_wrap,
+            eq.common.vert_rel_to,
+            eq.common.vertical_offset,
+        );
         Self::apply_equation_properties(eq, dpi, props_json);
+        let placement_changed = placement_before
+            != (
+                eq.common.treat_as_char,
+                eq.common.text_wrap,
+                eq.common.vert_rel_to,
+                eq.common.vertical_offset,
+            );
 
         // 셀 수식은 최외곽 문단의 측정 revision을 무효화한다.
         if cell_idx.is_some() {
             self.mark_cell_control_dirty(section_idx, parent_para_idx, control_idx);
+        }
+
+        // [lily] 놓기(글자처럼 ↔ 자리 차지 · 세로 기준 · 오프셋)가 바뀌면 본문 문단 줄을 다시 나눈다 —
+        // 자리 차지 수식이 앵커 문단 글줄을 개체 아래로 밀게(reflow 의 자리 차지 띠). 그림의 tac 토글
+        // 경로(set_picture_properties_native)와 같은 순서: reflow → 구역 vpos 다시 쌓기.
+        if placement_changed
+            && cell_idx.is_none()
+            && parent_para_idx < self.document.sections[section_idx].paragraphs.len()
+            && !self.document.sections[section_idx].paragraphs[parent_para_idx]
+                .text
+                .is_empty()
+        {
+            let stored_end_for_reset = crate::renderer::composer::paragraph_flow_end(
+                &self.document.sections[section_idx].paragraphs[parent_para_idx],
+            );
+            self.reflow_paragraph(section_idx, parent_para_idx);
+            let doc_hwp3_layout = self.document.layout_profile().hwp3_layout();
+            crate::renderer::composer::recalculate_section_vpos(
+                &mut self.document.sections[section_idx].paragraphs,
+                parent_para_idx,
+                None,
+                stored_end_for_reset,
+                &self.styles,
+                self.dpi,
+                doc_hwp3_layout,
+            );
         }
 
         // 재조판
@@ -668,6 +707,175 @@ mod tests {
         assert!(
             eq.raw_ctrl_data.is_empty(),
             "봉인 없는 raw_ctrl_data 는 비워져야 편집이 .hwp 저장에 반영된다"
+        );
+    }
+}
+
+#[cfg(test)]
+mod lily_topbottom_flow {
+    //! [lily] 자리 차지(TopAndBottom) 수식 · 그림은 폭과 상관없이 앵커 문단 글줄을 개체 아래로 민다(한컴 동작).
+    use crate::document_core::DocumentCore;
+    use crate::model::control::Control;
+    use crate::model::document::{Document, Section, SectionDef};
+    use crate::model::page::PageDef;
+    use crate::model::paragraph::Paragraph;
+
+    fn core() -> DocumentCore {
+        let mut doc = Document::default();
+        doc.sections.push(Section {
+            section_def: SectionDef {
+                page_def: PageDef {
+                    width: 59528,
+                    height: 84188,
+                    margin_left: 8504,
+                    margin_right: 8504,
+                    margin_top: 5668,
+                    margin_bottom: 4252,
+                    margin_header: 4252,
+                    margin_footer: 4252,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            paragraphs: vec![Paragraph::default()],
+            raw_stream: None,
+            raw_provenance: None,
+        });
+        let mut core = DocumentCore::new_empty();
+        core.set_document(doc);
+        core
+    }
+
+    const BLOCK: &str = r#"{"treatAsChar":false,"textWrap":"TopAndBottom","horzRelTo":"Column","horzAlign":"Center","horzOffset":0,"vertRelTo":"Para","vertAlign":"Top","vertOffset":0}"#;
+
+    fn eq_h(core: &DocumentCore, ci: usize) -> i32 {
+        let Control::Equation(eq) = &core.document.sections[0].paragraphs[0].controls[ci] else {
+            panic!("equation")
+        };
+        eq.common.height as i32
+    }
+
+    fn idx(json: &str, key: &str) -> usize {
+        let at = json.find(&format!("\"{}\":", key)).expect(key) + key.len() + 3;
+        json[at..]
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect::<String>()
+            .parse()
+            .unwrap()
+    }
+
+    #[test]
+    fn block_equation_pushes_its_paragraph_lines_below_it() {
+        let mut core = core();
+        core.insert_text_native(0, 0, 0, "P Q R S").unwrap();
+        let r = core
+            .insert_equation_native(0, 0, 2, "a over b", 1000, 0)
+            .unwrap();
+        let ci = idx(&r, "controlIdx");
+        let before = core.document.sections[0].paragraphs[0].line_segs[0].vertical_pos;
+        core.set_equation_properties_native(0, 0, ci, None, None, BLOCK)
+            .unwrap();
+        let para = &core.document.sections[0].paragraphs[0];
+        let Control::Equation(eq) = &para.controls[ci] else {
+            panic!("equation")
+        };
+        assert!(!eq.common.treat_as_char);
+        // 첫 글줄의 기준선이 수식 띠 아래, 줄 위가 띠만큼 비었다(줄 높이 ≥ 띠 + 글자)
+        let line = &para.line_segs[0];
+        let text_top = line.vertical_pos + line.baseline_distance - (line.text_height * 85 / 100);
+        assert!(
+            text_top >= before + eq.common.height as i32 && line.line_height >= eq.common.height as i32 + line.text_height,
+            "first text line must start below the equation band: before={before} text_top={text_top} eq.height={}",
+            eq.common.height
+        );
+        // 글자처럼으로 되돌리면 띠가 없어진다
+        core.set_equation_properties_native(0, 0, ci, None, None, r#"{"treatAsChar":true}"#)
+            .unwrap();
+        let line = &core.document.sections[0].paragraphs[0].line_segs[0];
+        assert_eq!(
+            line.vertical_pos, before,
+            "inline again = no band, same origin"
+        );
+        assert!(
+            line.baseline_distance < eq_h(&core, ci) + line.text_height,
+            "inline again = text not pushed past the old band"
+        );
+    }
+
+    #[test]
+    fn narrow_block_picture_pushes_its_paragraph_lines_below_it() {
+        let mut core = core();
+        core.insert_text_native(0, 0, 0, "P Q R S").unwrap();
+        // 1×1 PNG
+        let png: &[u8] = &[
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0,
+            0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1F, 0x15, 0xC4, 0x89, 0, 0, 0, 13, 0x49, 0x44,
+            0x41, 0x54, 0x78, 0x9C, 0x62, 0, 1, 0, 0, 5, 0, 1, 0x0D, 0x0A, 0x2D, 0xB4, 0, 0, 0, 0,
+            0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
+        let r = core
+            .insert_picture_native(
+                0,
+                0,
+                2,
+                &[],
+                png,
+                2000,
+                1500,
+                1,
+                1,
+                "png",
+                "lily-latex:x",
+                None,
+                None,
+            )
+            .unwrap();
+        let ci = idx(&r, "controlIdx");
+        core.set_picture_properties_native(0, 0, ci, r#"{"treatAsChar":true}"#)
+            .unwrap();
+        let before = core.document.sections[0].paragraphs[0].line_segs[0].vertical_pos;
+        core.set_picture_properties_native(0, 0, ci, BLOCK).unwrap();
+        let line = &core.document.sections[0].paragraphs[0].line_segs[0];
+        let text_top = line.vertical_pos + line.baseline_distance - (line.text_height * 85 / 100);
+        assert!(text_top >= before + 1500, "narrow (2000 HU of a 42520 HU column) top-and-bottom picture still clears its line: before={before} text_top={text_top}");
+    }
+
+    #[test]
+    fn block_equation_is_centred_in_the_column() {
+        let mut core = core();
+        core.insert_text_native(0, 0, 0, "P Q R S").unwrap();
+        let r = core
+            .insert_equation_native(0, 0, 2, "a over b", 1000, 0)
+            .unwrap();
+        let ci = idx(&r, "controlIdx");
+        core.set_equation_properties_native(0, 0, ci, None, None, BLOCK)
+            .unwrap();
+        let layout = core.get_page_control_layout_native(0).unwrap();
+        // 수식 상자 가운데 x ≈ 단 가운데 x
+        let at = layout
+            .find("\"equation\"")
+            .or_else(|| layout.find("equation"))
+            .expect("equation in control layout");
+        let tail = &layout[at..];
+        let num = |k: &str| -> f64 {
+            let i = tail.find(&format!("\"{}\":", k)).expect(k) + k.len() + 3;
+            tail[i..]
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-')
+                .collect::<String>()
+                .parse()
+                .unwrap()
+        };
+        let (x, w) = (num("x"), num("w"));
+        let dpi = 96.0;
+        let col_left = crate::renderer::hwpunit_to_px(8504, dpi);
+        let col_w = crate::renderer::hwpunit_to_px(59528 - 8504 * 2, dpi);
+        let centre = col_left + col_w / 2.0;
+        assert!(
+            (x + w / 2.0 - centre).abs() < 2.0,
+            "equation centre {} vs column centre {centre} ({layout})",
+            x + w / 2.0
         );
     }
 }

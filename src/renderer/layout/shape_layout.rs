@@ -698,14 +698,23 @@ impl LayoutEngine {
                 crate::renderer::equation::flow_height_hwp(eq) as i32,
                 self.dpi,
             );
-            let eq_x = match alignment {
-                Alignment::Center | Alignment::Distribute => {
-                    col_area.x + (col_area.width - eq_w).max(0.0) / 2.0
-                }
-                Alignment::Right => col_area.x + (col_area.width - eq_w).max(0.0),
-                _ => col_area.x,
+            let (eq_x, eq_y) = if eq.common.treat_as_char {
+                let eq_x = match alignment {
+                    Alignment::Center | Alignment::Distribute => {
+                        col_area.x + (col_area.width - eq_w).max(0.0) / 2.0
+                    }
+                    Alignment::Right => col_area.x + (col_area.width - eq_w).max(0.0),
+                    _ => col_area.x,
+                };
+                (eq_x, para_y)
+            } else {
+                // [lily] 글자처럼 취급이 아닌 수식은 그림 · 양식 개체처럼 자기 배치를 따른다
+                // (가로 = 단 · 쪽 · 용지 기준 정렬 + 오프셋, 세로 = 문단 · 쪽 · 용지 기준). 종전에는 문단 정렬로만 놓였다.
+                let mut common = eq.common.clone();
+                common.width = crate::renderer::equation::flow_width_hwp(eq);
+                common.height = crate::renderer::equation::flow_height_hwp(eq);
+                self.form_object_origin(&common, col_area, body_area, paper_area, para_y)
             };
-            let eq_y = para_y;
 
             // 수식 스크립트 → AST → 레이아웃 → SVG 조각
             let tokens = super::super::equation::tokenizer::tokenize(&eq.script);

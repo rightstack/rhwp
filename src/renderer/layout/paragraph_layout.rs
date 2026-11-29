@@ -1011,6 +1011,14 @@ fn has_para_topbottom_float_affecting_column(
                     && matches!(common.vert_rel_to, VertRelTo::Para)
                     && para_float_horz_intersects_column(common, common.width as i32, col_area, dpi)
             }
+            // [lily] 자리 차지 수식도 그림 · 도형과 같다(줄 위치 = 저장 LINE_SEG — 개체 아래로 민 줄)
+            Control::Equation(eq) => {
+                let common = &eq.common;
+                !common.treat_as_char
+                    && matches!(common.text_wrap, TextWrap::TopAndBottom)
+                    && matches!(common.vert_rel_to, VertRelTo::Para)
+                    && para_float_horz_intersects_column(common, common.width as i32, col_area, dpi)
+            }
             _ => false,
         })
     })

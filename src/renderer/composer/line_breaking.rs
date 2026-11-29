@@ -4172,6 +4172,41 @@ pub(crate) fn layout_picture_band(
 /// 폭만 받던 종전 계약은 원점을 잃었고, 그 결과 본문 편집이 `column_start=0`,
 /// `segment_width=가용폭` 을 발행해 HWP 의 저장 기록(열 기준 `column_start=여백`)
 /// 과도, 렌더 프레임이 깎는 상자와도 어긋났다.
+/// [lily] 문단 기준(`VertRelTo::Para` · 위 정렬)으로 앵커된 자리 차지(`TopAndBottom`) 개체 —
+/// 그림 · 도형 · 수식 — 가 글줄에서 비우는 세로 띠 `[top, bottom)`(문단 첫 줄 기준 HWPUNIT, 바깥 여백 포함).
+/// 띠가 여럿이면 하나로 합친다. 글자처럼 취급 개체 · 다른 기준 · 다른 배치는 없다.
+pub(crate) fn para_topbottom_float_band_hu(para: &Paragraph) -> Option<(i32, i32)> {
+    use crate::model::shape::{TextWrap, VertAlign, VertRelTo};
+    let mut band: Option<(i32, i32)> = None;
+    for control in &para.controls {
+        let common = match control {
+            Control::Picture(picture) => &picture.common,
+            Control::Shape(shape) => shape.common(),
+            Control::Equation(equation) => &equation.common,
+            _ => continue,
+        };
+        if common.treat_as_char
+            || common.text_wrap != TextWrap::TopAndBottom
+            || common.vert_rel_to != VertRelTo::Para
+            || !matches!(common.vert_align, VertAlign::Top)
+        {
+            continue;
+        }
+        let height = common.height as i32;
+        if height <= 0 {
+            continue;
+        }
+        let offset = common.vertical_offset as i32;
+        let top = (offset - i32::from(common.margin.top)).max(0);
+        let bottom = offset.max(0) + height + i32::from(common.margin.bottom).max(0);
+        band = Some(match band {
+            Some((t, b)) => (t.min(top), b.max(bottom)),
+            None => (top, bottom),
+        });
+    }
+    band
+}
+
 pub(crate) fn reflow_line_segs(
     para: &mut Paragraph,
     paragraph_box: ParagraphBox,
@@ -4762,6 +4797,31 @@ fn reflow_line_segs_impl(
     for i in preserved_prefix_len..new_line_segs.len() {
         new_line_segs[i].vertical_pos = vpos;
         vpos += new_line_segs[i].line_height + new_line_segs[i].line_spacing;
+    }
+    // [lily] 같은 문단에 앵커된 자리 차지(TopAndBottom) 개체가 있으면 그 띠와 겹치는 줄부터
+    // 띠 아래로 민다(한컴: 개체 위·아래 바깥 여백까지 글이 들어오지 않는다). 폭과 상관없다 —
+    // 수식처럼 좁은 개체도 그 줄을 비운다. 띠 좌표는 문단 첫 줄 기준(HWPUNIT).
+    // 미는 양은 겹친 첫 줄의 높이 · 기준선에 싣는다(그 줄 위가 비고 글자는 띠 아래) — 문단 첫 줄
+    // vertical_pos(= 문단 원점, 다음 reflow 의 출발점)는 그대로 두어 다시 나눌 때 쌓이지 않는다.
+    if let Some((band_top, band_bottom)) = para_topbottom_float_band_hu(para) {
+        let base = new_line_segs
+            .first()
+            .map(|line| line.vertical_pos)
+            .unwrap_or(0);
+        let mut shift = 0i32;
+        for line in new_line_segs.iter_mut().skip(preserved_prefix_len) {
+            if shift > 0 {
+                line.vertical_pos += shift;
+                continue;
+            }
+            let top = line.vertical_pos - base;
+            let bottom = top + line.line_height.max(1);
+            if top < band_bottom && bottom > band_top {
+                shift = band_bottom - top;
+                line.line_height += shift;
+                line.baseline_distance += shift;
+            }
+        }
     }
     mark_indented_lines(
         &mut new_line_segs[preserved_prefix_len..],
