@@ -5497,7 +5497,17 @@ impl LayoutEngine {
                 // 935 = 0.85×1100). 하강부가 0 인 baseline 만 0.85×textheight 로
                 // 되돌리고, 정상 저장 baseline(bl < th)은 그대로 둔다.
                 let stored_bl = hwpunit_to_px(comp_line.baseline_distance, self.dpi);
-                let stored_bl = if raw_text_height > 0.0 && stored_bl >= raw_text_height - 0.01 {
+                // [lily] 자리 차지 개체 띠를 실은 줄(reflow 가 높이 · 기준선에 띠를 더함)은 기준선이
+                // 글자 높이보다 큰 게 정상이다 — 퇴화 클램프에서 뺀다
+                let lily_band_line = cell_ctx.is_none()
+                    && para.is_some_and(|p| {
+                        crate::renderer::composer::para_topbottom_float_band_hu(p).is_some()
+                    })
+                    && comp_line.line_height > comp_line.baseline_distance;
+                let stored_bl = if raw_text_height > 0.0
+                    && stored_bl >= raw_text_height - 0.01
+                    && !lily_band_line
+                {
                     raw_text_height * 0.85
                 } else {
                     stored_bl

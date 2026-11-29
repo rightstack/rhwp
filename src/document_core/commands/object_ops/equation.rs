@@ -877,5 +877,23 @@ mod lily_topbottom_flow {
             "equation centre {} vs column centre {centre} ({layout})",
             x + w / 2.0
         );
+        // 그 문단 글자(P)는 수식 상자 아래에 그려진다(겹침 없음 — 10pt 글자의 기준선 - 글자 높이 ≈ 글자 위)
+        let (y, h) = (num("y"), num("h"));
+        let svg = core.render_page_svg_native(0).unwrap();
+        let p_y: f64 = svg
+            .split("<text")
+            .skip(1)
+            .find(|t| t.contains(">P<"))
+            .and_then(|t| {
+                let i = t.find(" y=\"")? + 4;
+                t[i..].split('"').next()?.parse().ok()
+            })
+            .expect("P glyph in page svg");
+        assert!(
+            p_y - 10.0 >= y + h - 0.5,
+            "text baseline {p_y} (glyph top about {}) must be below the equation box bottom {}",
+            p_y - 10.0,
+            y + h
+        );
     }
 }
