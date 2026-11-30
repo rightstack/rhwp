@@ -105,7 +105,7 @@ fn save_version(value: &str) -> Option<HancomOfficeSaveVersion> {
     Some(HancomOfficeSaveVersion { version, product })
 }
 
-fn summary_property_string(data: &[u8], target_pid: u32) -> Option<String> {
+pub(crate) fn summary_property_string(data: &[u8], target_pid: u32) -> Option<String> {
     if data.get(..2) != Some(&[0xFE, 0xFF]) {
         return None;
     }

@@ -248,11 +248,19 @@ pub fn serialize_hwpx_with_report(doc: &Document) -> Result<SerializedDocument, 
             is_embedded: e.is_embedded,
         })
         .collect();
+    // [lily] metadata 작성자 · 마지막 저장한 사람(호스트 도장 / 다른 형식 원본 값, 엔진 이름 아님)
+    let original_hpf = doc.hwpx_aux_entry("Contents/content.hpf");
+    let has_original_metadata = original_hpf
+        .and_then(|b| std::str::from_utf8(b).ok())
+        .and_then(crate::serializer::author_stamp::metadata_block)
+        .is_some();
+    let author_fields = crate::serializer::author_stamp::hwpx_fields(doc, has_original_metadata);
     let content_hpf = content::write_content_hpf(
         &section_hrefs,
         &content_bin_entries,
         &master_items,
-        doc.hwpx_aux_entry("Contents/content.hpf"),
+        original_hpf,
+        &author_fields,
     )?;
     z.write_deflated("Contents/content.hpf", &content_hpf)?;
 

@@ -667,6 +667,15 @@ export class RhwpEditor {
     };
   }
 
+  /** [lily] 저장 작성자(document-author-v1) — 문서 정보 작성자 · 마지막 저장한 사람. 빈 이름 = 남기지 않음 */
+  get author() {
+    return {
+      get: () => this._request('author.get'),
+      // options.creator = 지금 문서는 호스트가 만든 새 문서(작성자 칸도 이 이름) — 줄 때만 싣는다
+      set: (name, options) => this._request('author.set', options?.creator ? { name, creator: true } : { name }),
+    };
+  }
+
   /** [lily] 문서 테마(색 메뉴 테마 고르기) — 이름 = 책갈피 `_lily_theme_<name>` */
   get theme() {
     return {

@@ -695,6 +695,7 @@ pub fn parse_hwpx(data: &[u8]) -> Result<Document, HwpxError> {
             hwpx_lineage: false,
             hft_ascii_halfwidth_witnessed: false,
         },
+        author_stamp: None,
     };
     // HWP3-origin 마커가 있으면 계보를 복원한다 — 직파싱 HWP3 와 같은
     // 레이아웃 계약(저장-스텝)을 밟아 왕복 등식이 성립한다.

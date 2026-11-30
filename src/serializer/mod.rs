@@ -3,6 +3,7 @@
 //! Document IR을 HWP 5.0 바이너리 파일로 변환하는 기능을 제공한다.
 //! `parser` 모듈의 역방향으로 동작한다.
 
+pub mod author_stamp;
 pub mod body_text;
 pub mod byte_writer;
 pub mod cfb_writer;

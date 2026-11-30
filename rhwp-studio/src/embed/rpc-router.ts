@@ -230,6 +230,20 @@ export interface EmbedRpcHandlers {
   securityGet(): Promise<EmbedSecurityStateV1>;
   /** 저장 암호 필요 표시를 켜고 끈다. 켜면 studio 자동 복구 draft(평문)를 지우고 더 쓰지 않는다 */
   securitySet(req: EmbedSecurityStateV1): Promise<EmbedSecurityStateV1>;
+
+  // ── [lily] 저장 작성자(document-author-v1) — 편집이 아니다(실행 취소 · dirty 없음) ──
+  /** 호스트가 정한 저장 작성자(null = 정하지 않음 — 엔진 기본) */
+  authorGet(): Promise<EmbedAuthorStateV1>;
+  /**
+   * 저장 작성자를 정한다. 빈 이름 = 작성자를 남기지 않는다. 이미 있는 문서는 마지막 저장한 사람만 바뀐다.
+   * creator = 지금 문서는 호스트가 만든 새 문서(작성자 칸도 이 이름)
+   */
+  authorSet(req: { name: string; creator: boolean }): Promise<EmbedAuthorStateV1>;
+}
+
+/** [lily] 저장 작성자 상태 */
+export interface EmbedAuthorStateV1 {
+  name: string | null;
 }
 
 /** [lily] 문서 암호 상태 */
@@ -605,6 +619,18 @@ export async function routeEmbedRequest(
         throw new Error('requiresPasswordForSave must be a boolean');
       }
       return handlers.securitySet({ requiresPasswordForSave: params.requiresPasswordForSave });
+    case 'author.get':
+      assertOnlyKeys(params, [], 'author.get params');
+      return handlers.authorGet();
+    case 'author.set':
+      assertOnlyKeys(params, ['name', 'creator'], 'author.set params');
+      if (typeof params.name !== 'string' || params.name.length > 255) {
+        throw new Error('author.set name must be a string of at most 255 characters');
+      }
+      if (params.creator !== undefined && typeof params.creator !== 'boolean') {
+        throw new Error('author.set creator must be a boolean');
+      }
+      return handlers.authorSet({ name: params.name, creator: params.creator === true });
     case 'theme.get':
       assertOnlyKeys(params, [], 'theme.get params');
       return handlers.themeGet();

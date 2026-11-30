@@ -98,6 +98,20 @@ pub struct Document {
     /// `is_hwp3_variant`/`is_hwpx_variant` 는 shim 으로 존치하며 파서의 같은
     /// 쓰기 지점에서 동기된다. 레이아웃 분기는 [`Self::layout_profile`] 경유.
     pub provenance: crate::model::provenance::SourceProvenance,
+    /// [lily] 저장할 때 문서 정보에 남길 작성자 도장(호스트가 정한 사용자 이름).
+    /// `None` = 원본 메타데이터 그대로(파서 기본). 직렬화기가 HWPX `opf:metadata`
+    /// creator·lastsaveby 와 HWP5 `HwpSummaryInformation` 작성자·마지막 저장한 사람에 쓴다.
+    pub author_stamp: Option<AuthorStamp>,
+}
+
+/// [lily] 저장 작성자 도장 — 빈 이름 = 작성자를 남기지 않는다(빈 값으로 쓴다).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AuthorStamp {
+    /// 사용자 이름(빈 문자열 가능).
+    pub name: String,
+    /// 작성자(creator/author)도 이 이름으로 쓴다 — 내장 템플릿으로 만든 새 문서.
+    /// `false` 면 원본 작성자는 두고 "마지막 저장한 사람"만 바꾼다.
+    pub creator: bool,
 }
 
 /// 미리보기 데이터 (PrvImage, PrvText 스트림)

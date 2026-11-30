@@ -1784,6 +1784,11 @@ impl DocumentCore {
         let sec_count = document.sections.len();
 
         self.document = document;
+        // [lily] 새 문서: 템플릿 작성자 대신 저장 작성자 도장(호스트가 이름을 정하기 전엔 빈 이름)
+        self.document.author_stamp = Some(crate::model::document::AuthorStamp {
+            name: String::new(),
+            creator: true,
+        });
         self.pending_cell_format_vpos = false;
         self.canvas_metrics = None;
         self.render_normalization.text_reflowed_tables.clear();
@@ -1809,6 +1814,24 @@ impl DocumentCore {
         self.paginate();
 
         Ok(self.get_document_info())
+    }
+
+    /// [lily] 저장할 때 문서 정보에 남길 사용자 이름(HWPX `creator`·`lastsaveby`, HWP5 요약 정보
+    /// 작성자 · 마지막 저장한 사람). 앞뒤 공백은 뗀다. 빈 이름 = 작성자를 남기지 않는다(빈 값).
+    /// 이미 있는 문서는 "마지막 저장한 사람"만, 새 문서는 작성자도 이 이름이다 — 내장 템플릿으로 만든
+    /// 문서, 또는 호스트가 `as_creator` 로 새 문서라고 알린 문서(호스트가 만든 빈 문서 바이트를 연 경우).
+    /// 한 번 작성자 칸까지 맡은 문서는 다음 호출에서도 그대로다. 편집이 아니다(실행 취소 · dirty 없음).
+    pub fn set_save_author_native(&mut self, name: &str, as_creator: bool) {
+        let creator = as_creator
+            || self
+                .document
+                .author_stamp
+                .as_ref()
+                .is_some_and(|s| s.creator);
+        self.document.author_stamp = Some(crate::model::document::AuthorStamp {
+            name: name.trim().to_string(),
+            creator,
+        });
     }
 
     /// Document IR을 HWP 5.0 CFB 바이너리로 직렬화 (네이티브 에러 타입)

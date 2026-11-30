@@ -18,6 +18,8 @@ export const EMBED_CAPABILITIES = [
   'document-change-events-v1',
   // [lily] 열기 암호: loadFile/exportHwp/exportHwpx 의 password, security.get/set
   'document-password-v1',
+  // [lily] 저장 작성자: author.set / author.get(문서 정보 작성자 · 마지막 저장한 사람)
+  'document-author-v1',
 ] as const;
 
 export interface EmbedConnectAttempt {

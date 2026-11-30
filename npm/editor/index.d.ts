@@ -597,6 +597,17 @@ export declare class RhwpEditor {
     set(requiresPasswordForSave: boolean): Promise<{ requiresPasswordForSave: boolean }>;
   };
 
+  /**
+   * [lily] 저장 작성자(document-author-v1) — 저장할 때 문서 정보(HWPX creator · lastsaveby, HWP5 요약 정보 작성자 ·
+   * 마지막 저장한 사람)에 남길 이름. 빈 이름 = 남기지 않는다(빈 값). 이미 있는 문서는 마지막 저장한 사람만,
+   * 새 문서는 작성자도 이 이름. 다음에 여는 문서에도 이어진다. 편집이 아니다(실행 취소 · dirty 없음)
+   */
+  readonly author: {
+    get(): Promise<{ name: string | null }>;
+    /** options.creator = 지금 문서는 호스트가 만든 새 문서(작성자 칸도 이 이름 — 그 문서에서는 계속) */
+    set(name: string, options?: { creator?: boolean }): Promise<{ name: string | null }>;
+  };
+
   /** [lily] 문서 테마(색 메뉴 테마 고르기) — 이름 = 본문 책갈피 `_lily_theme_<name>`(hwp·hwpx 저장에 남는다) */
   readonly theme: {
     get(): Promise<{ name: string | null }>;

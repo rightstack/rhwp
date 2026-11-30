@@ -2195,6 +2195,16 @@ installEmbedRuntime({
       if (turningOn) await autosaveManager.discardCurrentDraft('password-set');
       return { requiresPasswordForSave: wasm.requiresPasswordForSave };
     },
+    // [lily] 저장 작성자(document-author-v1)
+    async authorGet() {
+      await initPromise;
+      return { name: wasm.saveAuthor };
+    },
+    async authorSet(req) {
+      await initPromise;
+      wasm.setSaveAuthor(req.name, req.creator);
+      return { name: wasm.saveAuthor };
+    },
     async exportHml() {
       await initPromise;
       return wasm.exportHml();

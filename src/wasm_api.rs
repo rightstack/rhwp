@@ -636,6 +636,13 @@ impl HwpDocument {
         self.create_blank_document_native().map_err(|e| e.into())
     }
 
+    /// [lily] 저장 작성자(문서 정보 작성자 · 마지막 저장한 사람). 빈 이름 = 남기지 않는다.
+    /// [`DocumentCore::set_save_author_native`] 참고.
+    #[wasm_bindgen(js_name = setSaveAuthor)]
+    pub fn set_save_author(&mut self, name: &str, as_creator: bool) {
+        self.set_save_author_native(name, as_creator);
+    }
+
     /// Browser/host font selection이 확정한 face bytes를 exact layout slot에 등록한다.
     /// family 이름 재탐색 없이 `(charShapeId, languageIndex)`에 직접 결합한다.
     #[wasm_bindgen(js_name = registerExactFontSource)]

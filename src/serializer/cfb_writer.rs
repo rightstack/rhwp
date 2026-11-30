@@ -218,6 +218,8 @@ fn serialize_hwp_inner(
     // 6. CFB 컨테이너 조립
     let mut content_loss = ContentLossReport::new(SerializedFormat::Hwp);
     let mut extra_streams = doc.extra_streams.clone();
+    // [lily] 요약 정보 작성자 · 마지막 저장한 사람(호스트 도장, 템플릿 작성자 대신)
+    super::author_stamp::apply_hwp5(doc, &mut extra_streams);
     extra_streams.retain(|(path, _)| path != crate::model::hyperlink_format::HWP_STREAM);
     if let Some(bytes) = crate::model::hyperlink_format::encode(doc) {
         extra_streams.push((crate::model::hyperlink_format::HWP_STREAM.into(), bytes));

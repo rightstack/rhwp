@@ -64,6 +64,8 @@ pub fn write_content_hpf(
     // `(소속 구역 인덱스, id, href)` — 매니페스트 순서가 바탕쪽의 구역 소속이다 (#6907).
     master_items: &[(usize, String, String)],
     original_content_hpf: Option<&[u8]>,
+    // [lily] 작성자 · 마지막 저장한 사람(`None` = 원본 그대로)
+    authors: &crate::serializer::author_stamp::AuthorFields,
 ) -> Result<Vec<u8>, SerializeError> {
     // 원본 metadata 블록(있으면) — 본문과 무관한 저작자/일자/주제 보존용.
     let original_str = original_content_hpf.and_then(|b| std::str::from_utf8(b).ok());
@@ -112,6 +114,8 @@ pub fn write_content_hpf(
     // <opf:metadata> — 원본 블록이 있으면 그대로 splice(저작자/일자/주제 보존),
     // 없으면(HWP5 등) 하드코딩 기본값으로 폴백.
     if let Some(meta) = original_metadata {
+        // [lily] 원본 블록에 작성자 도장만 덧씌운다(나머지 칸은 원문 그대로)
+        let meta = crate::serializer::author_stamp::stamp_metadata_block(meta, authors);
         // quick_xml Writer 가 동기 쓰기이므로 현재 위치에 raw 바이트를 직접 기록한다.
         w.get_mut()
             .write_all(meta.as_bytes())
@@ -127,8 +131,23 @@ pub fn write_content_hpf(
             "opf:meta",
             &[("name", "creator"), ("content", "text")],
         )?;
-        text(&mut w, "rhwp")?;
+        // [lily] 엔진 이름("rhwp")을 작성자로 쓰지 않는다 — 도장 · 다른 형식 원본 값, 없으면 빈 값
+        let creator = authors.creator.as_deref().unwrap_or("");
+        if !creator.is_empty() {
+            text(&mut w, creator)?;
+        }
         end_tag(&mut w, "opf:meta")?;
+        if let Some(last) = authors.last_saved_by.as_deref() {
+            start_tag_attrs(
+                &mut w,
+                "opf:meta",
+                &[("name", "lastsaveby"), ("content", "text")],
+            )?;
+            if !last.is_empty() {
+                text(&mut w, last)?;
+            }
+            end_tag(&mut w, "opf:meta")?;
+        }
         empty_tag(
             &mut w,
             "opf:meta",
@@ -280,6 +299,7 @@ mod tests {
             &[],
             &[],
             Some(original.as_bytes()),
+            &Default::default(),
         )
         .expect("serialize");
         let s = String::from_utf8(out).expect("utf8");
@@ -315,10 +335,22 @@ mod tests {
     /// 원본이 없으면(HWP5 등) 하드코딩 metadata 로 폴백한다.
     #[test]
     fn metadata_falls_back_when_no_original() {
-        let out = write_content_hpf(&["Contents/section0.xml".to_string()], &[], &[], None)
-            .expect("serialize");
+        let out = write_content_hpf(
+            &["Contents/section0.xml".to_string()],
+            &[],
+            &[],
+            None,
+            &Default::default(),
+        )
+        .expect("serialize");
         let s = String::from_utf8(out).expect("utf8");
-        assert!(s.contains(r#"<opf:meta name="creator" content="text">rhwp</opf:meta>"#));
+        // [lily] 엔진 이름을 작성자로 쓰지 않는다 — 값이 없으면 빈 작성자
+        assert!(
+            s.contains(r#"<opf:meta name="creator" content="text"></opf:meta>"#),
+            "{s}"
+        );
+        assert!(!s.contains(">rhwp<"), "{s}");
+        assert!(!s.contains("lastsaveby"), "{s}");
         assert!(s.contains(r#"<opf:itemref idref="section0" linear="yes"/>"#));
     }
 

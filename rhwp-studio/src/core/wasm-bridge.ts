@@ -378,6 +378,8 @@ export class WasmBridge {
   private _currentFileHandle: FileSystemFileHandleLike | null = null;
   /** 현재 backing copy의 보호 의도만 보관한다. 암호 문자열은 보관하지 않는다. */
   private _requiresPasswordForSave = false;
+  /** [lily] 저장 작성자(document-author-v1). null = 호스트가 정하지 않음(엔진 기본) */
+  private _saveAuthor: string | null = null;
   private _documentDigest: string | null = null;
   /** 같은 바이트를 다시 열어도 구분되는 문서 인스턴스 세대. */
   private _documentGeneration = 0;
@@ -472,6 +474,8 @@ export class WasmBridge {
       nextDoc.convertToEditable();
       this.ensureParagraphStableIdsFor(nextDoc);
       nextDoc.setFileName(nextFileName);
+      // [lily] 호스트가 정한 저장 작성자는 문서를 바꿔도 따라간다
+      if (this._saveAuthor !== null) nextDoc.setSaveAuthor(this._saveAuthor, false);
 
       // 새 문서를 끝까지 준비한 뒤에만 기존 문서를 교체한다. 암호 필요·오답·손상
       // 오류에서는 현재 문서와 최근 문서 연결을 그대로 유지해야 한다 (#3474).
@@ -581,6 +585,8 @@ export class WasmBridge {
       this.doc = HwpDocument.createEmpty();
     }
     const info: DocumentInfo = JSON.parse(this.doc.createBlankDocument());
+    // [lily] 새 문서 작성자 = 호스트가 정한 저장 작성자(정하지 않았으면 엔진이 빈 이름으로 둔다)
+    if (this._saveAuthor !== null) this.doc.setSaveAuthor(this._saveAuthor, false);
     this.ensureParagraphStableIds();
     this._fileName = '새 문서.hwp';
     this._currentFileHandle = null;
@@ -645,6 +651,20 @@ export class WasmBridge {
 
   set requiresPasswordForSave(value: boolean) {
     this._requiresPasswordForSave = value;
+  }
+
+  /** [lily] 저장 작성자(문서 정보 작성자 · 마지막 저장한 사람) — 빈 이름 = 남기지 않는다. 편집이 아니다 */
+  get saveAuthor(): string | null {
+    return this._saveAuthor;
+  }
+
+  /**
+   * [lily] 저장 작성자를 정한다(다음에 여는 문서에도 이어진다). `asCreator` = 지금 문서는 호스트가 만든 새 문서 —
+   * 작성자 칸도 이 이름(지금 문서에만, 한 번 켜면 그 문서는 계속)
+   */
+  setSaveAuthor(name: string, asCreator = false): void {
+    this._saveAuthor = name.trim();
+    this.doc?.setSaveAuthor(this._saveAuthor, asCreator);
   }
 
   get isNewDocument(): boolean {

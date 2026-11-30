@@ -545,6 +545,7 @@ fn parse_hwp_with_cfb(
             hwpx_lineage: is_hwpx_variant,
             hft_ascii_halfwidth_witnessed: false,
         },
+        author_stamp: None,
     };
 
     // 자동 번호 할당 (문서 전체에서 순차적으로)
@@ -1062,6 +1063,7 @@ fn parse_hwp_with_lenient(
             hwpx_lineage: false,
             hft_ascii_halfwidth_witnessed: false,
         },
+        author_stamp: None,
     };
 
     assign_auto_numbers(&mut doc);
