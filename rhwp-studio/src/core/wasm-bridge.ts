@@ -722,6 +722,8 @@ export class WasmBridge {
 
   exportHwpxWithPassword(password: string): Uint8Array {
     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+    // [lily] 다른 저장 경로처럼 저장 시점 캐럿을 남긴다
+    this.onBeforeExport?.();
     return this.doc.exportHwpxWithPassword(password);
   }
 

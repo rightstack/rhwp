@@ -16,6 +16,8 @@ export const EMBED_CAPABILITIES = [
   'document-agent-command-v1',
   'target-navigation-v1',
   'document-change-events-v1',
+  // [lily] 열기 암호: loadFile/exportHwp/exportHwpx 의 password, security.get/set
+  'document-password-v1',
 ] as const;
 
 export interface EmbedConnectAttempt {

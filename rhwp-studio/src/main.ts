@@ -124,7 +124,7 @@ import { CENTER_ZOOM_ANCHOR } from '@/view/zoom-anchor';
 import { withBusyCursor } from '@/view/busy-cursor';
 import { formatPageIndicator } from '@/view/page-indicator';
 import { installEmbedRuntime } from '@/embed/runtime';
-import type { EmbedRendererRuntimeRequestV1 } from '@/embed/rpc-router';
+import { EmbedPasswordError, type EmbedRendererRuntimeRequestV1 } from '@/embed/rpc-router';
 import { enrichFontDecisionTrace } from '@/core/font-decision-trace';
 import { DocumentAgentController } from '@/document-agent/controller';
 import { initI18n, t } from '@/i18n/index.ts';
@@ -1625,11 +1625,31 @@ async function openPasswordProtectedDocument(data: Uint8Array, fileName: string)
   }
 }
 
-async function loadDocumentForOpen(data: Uint8Array, fileName: string): Promise<DocumentInfo> {
+async function loadDocumentForOpen(
+  data: Uint8Array,
+  fileName: string,
+  options: { password?: string; suppressDialogs?: boolean } = {},
+): Promise<DocumentInfo> {
   try {
     return wasm.loadDocument(data, fileName);
   } catch (error) {
     if (!isPasswordRequiredError(error)) throw error;
+    // [lily] 호스트가 암호를 주었거나(embed loadFile password) 대화 상자를 막았으면 studio 암호 창을
+    // 띄우지 않고 code 로 거절한다 — 호스트가 자기 대화 상자로 묻고 다시 부른다(document-password-v1)
+    if (options.password !== undefined) {
+      try {
+        wasm.loadDocumentWithPassword(data, options.password, fileName);
+      } catch (inner) {
+        if (isPasswordRejectedError(inner)) {
+          throw new EmbedPasswordError('PASSWORD_REJECTED', '암호가 일치하지 않거나 문서가 손상되었습니다.');
+        }
+        throw passwordOpenFailure(inner);
+      }
+      return wasm.getDocumentInfo();
+    }
+    if (options.suppressDialogs) {
+      throw new EmbedPasswordError('PASSWORD_REQUIRED', '암호가 필요한 문서입니다.');
+    }
     await openPasswordProtectedDocument(data, fileName);
     return wasm.getDocumentInfo();
   }
@@ -1685,7 +1705,7 @@ async function loadBytes(
   fileName: string,
   fileHandle: typeof wasm.currentFileHandle,
   startTime = performance.now(),
-  options: { dataReadProgressShown?: boolean; skipRecent?: boolean; suppressDialogs?: boolean } = {},
+  options: { dataReadProgressShown?: boolean; skipRecent?: boolean; suppressDialogs?: boolean; password?: string } = {},
 ): Promise<void> {
   // 바이트로 여는 모든 경로(파일 열기 · ?url= · 자동저장 복구 · 호스트 API)의 공통 깔때기다.
   // 파싱·쪽 계산 동안 빈 화면만 보이므로 여기서 대기 커서를 든다.
@@ -1697,7 +1717,10 @@ async function loadBytes(
       await updateLoadProgress(0, '문서 데이터 준비 중...');
     }
     await updateLoadProgress(25, '문서 파싱 및 쪽 계산 중...');
-    const docInfo = await loadDocumentForOpen(data, fileName);
+    const docInfo = await loadDocumentForOpen(data, fileName, {
+      password: options.password,
+      suppressDialogs: options.suppressDialogs,
+    });
     prepareCanvasRendererDocument();
     // 문서가 갈렸다 — 빌린 핸들을 쥔 플러그인에 새 lease 를 준다. 알리지 않으면 그쪽만 옛
     // 문서를 계속 만진다(세대 검사가 잡아 DOCUMENT_RELEASED 로 끊긴다).
@@ -2108,12 +2131,12 @@ installEmbedRuntime({
       await initPromise;
       return true;
     },
-    async loadFile(data, fileName, skipUnsavedGuard, suppressDialogs) {
+    async loadFile(data, fileName, skipUnsavedGuard, suppressDialogs, password) {
       await initPromise;
       if (!await canReplaceCurrentDocument(skipUnsavedGuard)) {
         throw new Error('문서 열기가 취소되었습니다.');
       }
-      await loadBytes(data, fileName, null, undefined, { suppressDialogs });
+      await loadBytes(data, fileName, null, undefined, { suppressDialogs, password });
       return { pageCount: wasm.pageCount };
     },
     async pageCount() {
@@ -2151,13 +2174,26 @@ installEmbedRuntime({
       await initPromise;
       return profile ? wasm.renderPageSvgWithProfile(page, profile) : wasm.renderPageSvg(page);
     },
-    async exportHwp() {
+    async exportHwp(password) {
       await initPromise;
-      return wasm.exportHwp();
+      return password !== undefined ? wasm.exportHwpWithPassword(password) : wasm.exportHwp();
     },
-    async exportHwpx() {
+    async exportHwpx(password) {
       await initPromise;
-      return wasm.exportHwpx();
+      return password !== undefined ? wasm.exportHwpxWithPassword(password) : wasm.exportHwpx();
+    },
+    // [lily] 문서 암호(document-password-v1)
+    async securityGet() {
+      await initPromise;
+      return { requiresPasswordForSave: wasm.requiresPasswordForSave };
+    },
+    async securitySet(req) {
+      await initPromise;
+      const turningOn = req.requiresPasswordForSave && !wasm.requiresPasswordForSave;
+      wasm.requiresPasswordForSave = req.requiresPasswordForSave;
+      // 켜기 전에 쌓인 평문 복구본은 지운다(켠 뒤에는 isRecoveryBlocked 가 막는다)
+      if (turningOn) await autosaveManager.discardCurrentDraft('password-set');
+      return { requiresPasswordForSave: wasm.requiresPasswordForSave };
     },
     async exportHml() {
       await initPromise;

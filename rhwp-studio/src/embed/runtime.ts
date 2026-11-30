@@ -8,7 +8,7 @@ import {
   isUsableParentOrigin,
   type EmbedResponseEnvelope,
 } from './protocol.ts';
-import { routeEmbedRequest, type EmbedRpcHandlers } from './rpc-router.ts';
+import { EmbedPasswordError, routeEmbedRequest, type EmbedRpcHandlers } from './rpc-router.ts';
 import { isDocumentAgentError } from '../document-agent/types.ts';
 
 interface EmbedRuntimeOptions {
@@ -85,8 +85,10 @@ function bindPort(
       response.result = await routeEmbedRequest(data.method, data.params, handlers);
     } catch (error) {
       const documentAgentError = isDocumentAgentError(error) ? error : null;
+      // [lily] 열기 암호 오류는 code 로 가른다(EmbedPasswordError)
+      const passwordCode = error instanceof EmbedPasswordError ? error.embedCode : null;
       response.error = {
-        code: documentAgentError?.code ?? 'RPC_ERROR',
+        code: documentAgentError?.code ?? passwordCode ?? 'RPC_ERROR',
         message: errorText(error),
         ...(typeof documentAgentError?.recovered === 'boolean'
           ? { recovered: documentAgentError.recovered }

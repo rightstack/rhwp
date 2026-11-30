@@ -245,6 +245,17 @@ export interface LoadFileOptions {
    * false를 명시한다.
    */
   suppressDialogs?: boolean;
+  /**
+   * [lily] 열기 암호(capability `document-password-v1`). 암호 문서인데 없으면(suppressDialogs)
+   * 오류 code `PASSWORD_REQUIRED`, 틀리면 `PASSWORD_REJECTED` 로 거절한다. 평문 문서에는 무시된다.
+   */
+  password?: string;
+}
+
+/** [lily] 암호로 저장(capability `document-password-v1`) */
+export interface ExportPasswordOptions {
+  /** 1–255자. HWP = EncryptVersion 4, HWPX = ODF AES-256-CBC */
+  password?: string;
 }
 
 export interface RhwpBodyParagraphTargetV1 {
@@ -344,9 +355,9 @@ export declare class RhwpEditor {
   /** 현재 snapshot만 읽는 bounded font 결정 계보를 반환합니다 */
   getFontDecisionTrace(page?: number, options?: FontDecisionTraceOptions): Promise<FontDecisionTraceV1>;
   /** 현재 문서를 HWP 바이너리로 내보냅니다 */
-  exportHwp(): Promise<Uint8Array>;
+  exportHwp(options?: ExportPasswordOptions): Promise<Uint8Array>;
   /** 현재 문서를 HWPX(ZIP+XML) 바이너리로 내보냅니다 */
-  exportHwpx(): Promise<Uint8Array>;
+  exportHwpx(options?: ExportPasswordOptions): Promise<Uint8Array>;
   /** 현재 문서를 HML(XML) 바이너리로 내보냅니다 */
   exportHml(): Promise<Uint8Array>;
   /** 현재 문서의 HML 저장 가능 여부와 blocker를 반환합니다 */
@@ -578,6 +589,12 @@ export declare class RhwpEditor {
   /** 마크다운 입력 규칙(기본 꺼짐) */
   readonly markdown: {
     setRules(enabled: boolean): Promise<{ ok: boolean }>;
+  };
+
+  /** [lily] 문서 암호 상태(document-password-v1). set(true) = 저장에 암호 필요 + studio 평문 복구본 지우기 */
+  readonly security: {
+    get(): Promise<{ requiresPasswordForSave: boolean }>;
+    set(requiresPasswordForSave: boolean): Promise<{ requiresPasswordForSave: boolean }>;
   };
 
   /** [lily] 문서 테마(색 메뉴 테마 고르기) — 이름 = 본문 책갈피 `_lily_theme_<name>`(hwp·hwpx 저장에 남는다) */

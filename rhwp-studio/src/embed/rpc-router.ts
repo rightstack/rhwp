@@ -69,13 +69,16 @@ export interface EmbedRpcHandlers {
     fileName: string,
     skipUnsavedGuard: boolean,
     suppressDialogs: boolean,
+    /** [lily] 열기 암호(document-password-v1). 없고 suppressDialogs 면 암호 문서는 PASSWORD_REQUIRED 로 거절 */
+    password?: string,
   ): Promise<{ pageCount: number }>;
   pageCount(): Promise<number>;
   getRendererDiagnostics(page: number): Promise<EmbedRendererDiagnosticsV1>;
   getFontDecisionTrace(page: number, maxCharacters: number): Promise<EmbedFontDecisionTraceV1>;
   getPageSvg(page: number, profile?: 'screen' | 'print'): Promise<string>;
-  exportHwp(): Promise<Uint8Array>;
-  exportHwpx(): Promise<Uint8Array>;
+  /** [lily] password 가 있으면 암호 문서로(HWP5 EncryptVersion 4 · ODF AES-256-CBC HWPX) */
+  exportHwp(password?: string): Promise<Uint8Array>;
+  exportHwpx(password?: string): Promise<Uint8Array>;
   exportHml(): Promise<Uint8Array>;
   getHmlSaveState(): Promise<HmlSaveState>;
   exportHwpVerify(): Promise<unknown>;
@@ -221,6 +224,37 @@ export interface EmbedRpcHandlers {
   codeSetLanguage(req: { section: number; paragraph: number; lang: string }): Promise<{ ok: boolean }>;
   /** 문법 강조 칠하기 — 실행 취소 기록·dirty 없음 */
   codePaint(req: CodePaintV1): Promise<{ painted: number }>;
+
+  // ── [lily] 문서 암호(document-password-v1) — 암호 문자열은 studio 가 보관하지 않는다 ──
+  /** 저장에 암호가 필요한 문서인가(암호로 열었거나 호스트가 켰다) */
+  securityGet(): Promise<EmbedSecurityStateV1>;
+  /** 저장 암호 필요 표시를 켜고 끈다. 켜면 studio 자동 복구 draft(평문)를 지우고 더 쓰지 않는다 */
+  securitySet(req: EmbedSecurityStateV1): Promise<EmbedSecurityStateV1>;
+}
+
+/** [lily] 문서 암호 상태 */
+export interface EmbedSecurityStateV1 {
+  requiresPasswordForSave: boolean;
+}
+
+/** [lily] 열기 암호 오류 — 호스트가 code 로 가른다(runtime 이 응답 error.code 로 싣는다) */
+export type EmbedPasswordErrorCode = 'PASSWORD_REQUIRED' | 'PASSWORD_REJECTED';
+export class EmbedPasswordError extends Error {
+  readonly embedCode: EmbedPasswordErrorCode;
+  constructor(code: EmbedPasswordErrorCode, message: string) {
+    super(message);
+    this.name = 'EmbedPasswordError';
+    this.embedCode = code;
+  }
+}
+
+/** [lily] 암호 인자: 없으면 undefined, 있으면 1–255 자 문자열(한컴 · upstream 저장 대화 상자 한도) */
+function asPassword(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.length === 0 || value.length > 255) {
+    throw new Error('password must be a string of 1..255 characters');
+  }
+  return value;
 }
 
 /** 본문 문단 안 [start, end) 글자(문단 오프셋) */
@@ -358,6 +392,7 @@ export async function routeEmbedRequest(
         typeof params.fileName === 'string' ? params.fileName : 'document.hwp',
         params.skipUnsavedGuard === true,
         params.suppressDialogs === true,
+        asPassword(params.password),
       );
     case 'pageCount': return handlers.pageCount();
     case 'getRendererDiagnostics': {
@@ -393,8 +428,8 @@ export async function routeEmbedRequest(
       }
       return handlers.getPageSvg(typeof params.page === 'number' ? params.page : 0, params.profile);
     }
-    case 'exportHwp': return handlers.exportHwp();
-    case 'exportHwpx': return handlers.exportHwpx();
+    case 'exportHwp': return handlers.exportHwp(asPassword(params.password));
+    case 'exportHwpx': return handlers.exportHwpx(asPassword(params.password));
     case 'exportHml': return handlers.exportHml();
     case 'getHmlSaveState': return handlers.getHmlSaveState();
     case 'exportHwpVerify': return handlers.exportHwpVerify();
@@ -561,6 +596,15 @@ export async function routeEmbedRequest(
     case 'picture.image':
       assertOnlyKeys(params, ['sec', 'para', 'ci'], 'picture.image params');
       return handlers.pictureImage(parsePictureImage(params));
+    case 'security.get':
+      assertOnlyKeys(params, [], 'security.get params');
+      return handlers.securityGet();
+    case 'security.set':
+      assertOnlyKeys(params, ['requiresPasswordForSave'], 'security.set params');
+      if (typeof params.requiresPasswordForSave !== 'boolean') {
+        throw new Error('requiresPasswordForSave must be a boolean');
+      }
+      return handlers.securitySet({ requiresPasswordForSave: params.requiresPasswordForSave });
     case 'theme.get':
       assertOnlyKeys(params, [], 'theme.get params');
       return handlers.themeGet();

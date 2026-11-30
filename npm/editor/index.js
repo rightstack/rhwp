@@ -152,6 +152,8 @@ export class RhwpEditor {
       fileName,
       skipUnsavedGuard: options.skipUnsavedGuard === true,
       suppressDialogs: options.suppressDialogs === undefined || options.suppressDialogs === true,
+      // [lily] 열기 암호(document-password-v1) — 줄 때만 싣는다
+      ...(typeof options.password === 'string' ? { password: options.password } : {}),
     });
     this._lastDocumentEpoch = null;
     this._lastDocumentChangeSeq = null;
@@ -221,8 +223,10 @@ export class RhwpEditor {
    * 현재 문서를 HWP 바이너리로 내보냅니다.
    * @returns {Promise<Uint8Array>} HWP 파일 bytes
    */
-  async exportHwp() {
-    const result = await this._request('exportHwp');
+  async exportHwp(options = {}) {
+    // [lily] options.password = 암호 문서로 저장(document-password-v1)
+    const result = await this._request('exportHwp',
+      typeof options.password === 'string' ? { password: options.password } : {});
     return result instanceof Uint8Array ? result : new Uint8Array(result || []);
   }
 
@@ -230,8 +234,9 @@ export class RhwpEditor {
    * 현재 문서를 HWPX(ZIP+XML) 바이너리로 내보냅니다.
    * @returns {Promise<Uint8Array>} HWPX 파일 bytes
    */
-  async exportHwpx() {
-    const result = await this._request('exportHwpx');
+  async exportHwpx(options = {}) {
+    const result = await this._request('exportHwpx',
+      typeof options.password === 'string' ? { password: options.password } : {});
     return result instanceof Uint8Array ? result : new Uint8Array(result || []);
   }
 
@@ -651,6 +656,14 @@ export class RhwpEditor {
   get markdown() {
     return {
       setRules: (enabled) => this._request('markdown.setRules', { enabled }),
+    };
+  }
+
+  /** [lily] 문서 암호 상태(document-password-v1) — 암호 문자열은 studio 가 보관하지 않는다 */
+  get security() {
+    return {
+      get: () => this._request('security.get'),
+      set: (requiresPasswordForSave) => this._request('security.set', { requiresPasswordForSave }),
     };
   }
 
