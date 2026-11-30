@@ -43,6 +43,7 @@ const HWP3_INFO_BLOCK_LENGTH_OFFSET: usize = HWP3_DOCUMENT_INFO_OFFSET + 126;
 const HWP3_PASSWORD_PREFIX_BYTES: usize = 256;
 
 const HWPX_MANIFEST_PATH: &str = "META-INF/manifest.xml";
+const HWPX_PREVIEW_IMAGE_PATH: &str = "Preview/PrvImage.png";
 const HWPX_AES_256_CBC: &str = "http://www.w3.org/2001/04/xmlenc#aes256-cbc";
 const HWPX_SHA_256_START_KEY: &str = "http://www.w3.org/2000/09/xmldsig#sha256";
 const HWPX_SHA_256_1K_SUFFIX: &str = "#sha256-1k";
@@ -158,13 +159,135 @@ fn aes_msb(cipher: &Aes128, register: &[u8; 16]) -> u8 {
     block[0] >> 7
 }
 
+// [lily] 한컴이 만든 EncryptVersion 4 스트림의 꼬리(trailer).
+//
+// `samples/hwp3-sample16-hwp5-2024-password-123456.hwp`(한컴 2024 저장)의 암호
+// 스트림 11개(DocInfo, BodyText/Section0, BinData 7개, Scripts 2개)를 모두 풀어 보면
+// 같은 꼴이다.
+//
+//   암호문(AES bit-CFB, 스트림마다 레지스터 0에서 시작) =
+//     payload(raw-DEFLATE) + 0 채움(16바이트 경계까지, 맞으면 0바이트)
+//     + [CRC32(압축 푼 평문) u32 LE + 0 x12]
+//     + [압축 푼 평문 길이 u32 LE + 0 x12]
+//   그 뒤 평문 8바이트 = [표식 0x59CEA438 u32 LE][CRC32(위 암호문 구간의 평문) u32 LE]
+//
+// 한컴은 이 꼬리로 비밀번호를 확인하는 것으로 보인다. 꼬리가 없는 스트림(이 포크의
+// 예전 출력)은 rhwp는 열지만 한컴 뷰어는 "암호가 맞지 않음"으로 거절했다.
+// 표식 값은 위 fixture 하나에서 관측한 상수다. 비밀번호·키·스트림 이름으로 만든 후보
+// 1천여 개(CRC32/Adler/MD5/SHA-1/SHA-256/AES)와 맞지 않아 형식 상수로 본다.
+const HWP5_TRAILER_MAGIC: u32 = 0x59CE_A438;
+const HWP5_TRAILER_CHECK_BYTES: usize = 32;
+const HWP5_TRAILER_TAIL_BYTES: usize = 8;
+
+/// 한컴 EncryptVersion 4 스트림 꼬리에서 읽은 값(테스트·진단용).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hwp5StreamTrailer {
+    /// 꼬리 앞 payload + 0 채움 길이(16의 배수).
+    pub padded_payload_len: usize,
+    /// 압축 푼 평문의 CRC32.
+    pub plain_crc32: u32,
+    /// 압축 푼 평문 길이.
+    pub plain_size: u32,
+}
+
 /// HWP5 EncryptVersion 4 stream을 복호화한다.
+///
+/// 한컴 꼬리가 있으면(표식과 CRC가 맞으면) 꼬리를 떼고 payload + 0 채움만 돌려준다.
+/// 꼬리가 없는 옛 rhwp 출력은 예전처럼 전체를 복호화한다.
 pub fn decrypt_hwp5_stream(ciphertext: &[u8], password: &[u8]) -> Vec<u8> {
+    if let Some((mut body, trailer)) = split_hwp5_trailer(ciphertext, password) {
+        body.truncate(trailer.padded_payload_len);
+        return body;
+    }
     hwp5_transform(ciphertext, password, false)
 }
 
-/// HWP5 EncryptVersion 4 stream을 암호화한다.
-pub fn encrypt_hwp5_stream(plaintext: &[u8], password: &[u8]) -> Vec<u8> {
+/// 한컴 꼬리를 검사해 값을 돌려준다. 꼬리가 없거나 비밀번호가 틀리면 `None`.
+pub fn inspect_hwp5_stream_trailer(
+    ciphertext: &[u8],
+    password: &[u8],
+) -> Option<Hwp5StreamTrailer> {
+    split_hwp5_trailer(ciphertext, password).map(|(_, trailer)| trailer)
+}
+
+fn split_hwp5_trailer(ciphertext: &[u8], password: &[u8]) -> Option<(Vec<u8>, Hwp5StreamTrailer)> {
+    let len = ciphertext.len();
+    if len < HWP5_TRAILER_CHECK_BYTES + HWP5_TRAILER_TAIL_BYTES
+        || !(len - HWP5_TRAILER_TAIL_BYTES).is_multiple_of(16)
+    {
+        return None;
+    }
+    let body_len = len - HWP5_TRAILER_TAIL_BYTES;
+    let tail = &ciphertext[body_len..];
+    let magic = u32::from_le_bytes(tail[..4].try_into().ok()?);
+    let body_crc = u32::from_le_bytes(tail[4..].try_into().ok()?);
+    if magic != HWP5_TRAILER_MAGIC {
+        return None;
+    }
+    let body = hwp5_transform(&ciphertext[..body_len], password, false);
+    if crc32fast::hash(&body) != body_crc {
+        return None;
+    }
+    let check = &body[body_len - HWP5_TRAILER_CHECK_BYTES..];
+    let plain_crc32 = u32::from_le_bytes(check[..4].try_into().ok()?);
+    let plain_size = u32::from_le_bytes(check[16..20].try_into().ok()?);
+    Some((
+        body,
+        Hwp5StreamTrailer {
+            padded_payload_len: body_len - HWP5_TRAILER_CHECK_BYTES,
+            plain_crc32,
+            plain_size,
+        },
+    ))
+}
+
+/// HWP5 EncryptVersion 4 stream을 한컴과 같은 꼴(꼬리 포함)로 암호화한다.
+///
+/// `payload`는 CFB에 쓰일 스트림 바이트(압축 문서면 raw-DEFLATE)다. 꼬리의 CRC32·길이는
+/// 압축을 푼 평문 기준이므로 `compressed`면 payload를 풀어서 센다(풀리지 않으면 payload
+/// 자체로 센다).
+pub fn encrypt_hwp5_stream(payload: &[u8], compressed: bool, password: &[u8]) -> Vec<u8> {
+    let (plain_crc32, plain_size) = hwp5_plain_check(payload, compressed);
+    let padded_len = payload.len().div_ceil(16) * 16;
+    let mut body = Vec::with_capacity(padded_len + HWP5_TRAILER_CHECK_BYTES);
+    body.extend_from_slice(payload);
+    body.resize(padded_len, 0);
+    let mut check = [0_u8; HWP5_TRAILER_CHECK_BYTES];
+    check[..4].copy_from_slice(&plain_crc32.to_le_bytes());
+    check[16..20].copy_from_slice(&plain_size.to_le_bytes());
+    body.extend_from_slice(&check);
+    let body_crc = crc32fast::hash(&body);
+    let mut output = hwp5_transform(&body, password, true);
+    output.extend_from_slice(&HWP5_TRAILER_MAGIC.to_le_bytes());
+    output.extend_from_slice(&body_crc.to_le_bytes());
+    output
+}
+
+fn hwp5_plain_check(payload: &[u8], compressed: bool) -> (u32, u32) {
+    if compressed {
+        let mut decoder = DeflateDecoder::new(payload);
+        let mut hasher = Hasher::new();
+        let mut total = 0_u64;
+        let mut chunk = [0_u8; 64 * 1024];
+        let complete = loop {
+            match decoder.read(&mut chunk) {
+                Ok(0) => break true,
+                Ok(read) => {
+                    hasher.update(&chunk[..read]);
+                    total += read as u64;
+                }
+                Err(_) => break false,
+            }
+        };
+        if complete && !payload.is_empty() {
+            return (hasher.finalize(), total as u32);
+        }
+    }
+    (crc32fast::hash(payload), payload.len() as u32)
+}
+
+/// 꼬리 없이 bit-CFB만 적용한다(옛 rhwp 출력·외부 벡터 시험용).
+pub fn encrypt_hwp5_stream_raw(plaintext: &[u8], password: &[u8]) -> Vec<u8> {
     hwp5_transform(plaintext, password, true)
 }
 
@@ -869,8 +992,11 @@ fn encrypt_hwpx_entry(
     plaintext: &[u8],
     password: &[u8],
 ) -> Result<(Vec<u8>, HwpxEncryptedEntry), PasswordCryptoError> {
-    let iv = hwpx_random_16()?;
+    // [lily] 한컴 2020 이후 암호 HWPX(`samples/HWP5-password-123456.hwpx`)는 엔트리마다
+    // initialisation-vector 와 salt 에 같은 값을 쓴다(7개 엔트리 모두). 읽는 쪽이 둘 중
+    // 하나만 써도 풀리도록 한컴과 같이 한 값을 둘 다에 쓴다.
     let salt = hwpx_random_16()?;
+    let iv = salt;
     let entry = HwpxEntryCrypto {
         path: path.to_string(),
         checksum: Sha256::digest(&plaintext[..plaintext.len().min(1024)]).to_vec(),
@@ -923,6 +1049,9 @@ fn hwpx_media_type(path: &str) -> &'static str {
         "image/bmp"
     } else if lowercase.ends_with(".jpg") || lowercase.ends_with(".jpeg") {
         "image/jpeg"
+    } else if lowercase == "settings.xml" {
+        // [lily] 한컴 암호 HWPX manifest 는 settings.xml 을 text/xml 로 적는다.
+        "text/xml"
     } else if lowercase.ends_with(".xml") {
         "application/xml"
     } else if lowercase.ends_with(".txt") {
@@ -994,6 +1123,11 @@ pub fn encrypt_hwpx_package(data: &[u8], password: &[u8]) -> Result<Vec<u8>, Pas
         ));
     }
 
+    // [lily] 한컴은 암호 HWPX 에 미리보기 그림(Preview/PrvImage.png)을 넣지 않는다.
+    // 같은 문서의 평문(`HWP5-nopassword-123456.hwpx`)에는 있고 암호본에는 없다.
+    // 썸네일은 본문을 그대로 보여 주므로 한컴과 같이 뺀다.
+    entries.retain(|entry| !entry.name.eq_ignore_ascii_case(HWPX_PREVIEW_IMAGE_PATH));
+
     let mut encrypted_entries = Vec::new();
     for entry in &mut entries {
         if is_hwpx_protected_path(&entry.name) {
@@ -1045,7 +1179,7 @@ mod tests {
     #[test]
     fn hwp5_stream_roundtrip_preserves_partial_block() {
         for plaintext in [b"HWP5 password".as_slice(), b"0123456789abcdef".as_slice()] {
-            let ciphertext = encrypt_hwp5_stream(plaintext, b"password");
+            let ciphertext = encrypt_hwp5_stream_raw(plaintext, b"password");
             assert_ne!(ciphertext, plaintext);
             assert_eq!(decrypt_hwp5_stream(&ciphertext, b"password"), plaintext);
         }
@@ -1062,5 +1196,156 @@ mod tests {
                 0x97, 0x1d, 0xe3, 0x79,
             ]
         );
+    }
+
+    // [lily] 한컴 꼴 꼬리: payload + 0 채움 + [CRC32 블록][길이 블록] + 표식 + 본문 CRC32.
+    #[test]
+    fn hwp5_stream_carries_hancom_trailer() {
+        let plain = "한컴 뷰어가 여는 암호 문서".repeat(40).into_bytes();
+        let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(&plain).unwrap();
+        let payload = encoder.finish().unwrap();
+
+        let ciphertext = encrypt_hwp5_stream(&payload, true, b"test1234");
+        let padded = payload.len().div_ceil(16) * 16;
+        assert_eq!(ciphertext.len(), padded + 32 + 8);
+        assert_eq!(
+            &ciphertext[ciphertext.len() - 8..ciphertext.len() - 4],
+            &HWP5_TRAILER_MAGIC.to_le_bytes()
+        );
+        let trailer = inspect_hwp5_stream_trailer(&ciphertext, b"test1234").expect("trailer");
+        assert_eq!(
+            trailer,
+            Hwp5StreamTrailer {
+                padded_payload_len: padded,
+                plain_crc32: crc32fast::hash(&plain),
+                plain_size: plain.len() as u32,
+            }
+        );
+        assert!(inspect_hwp5_stream_trailer(&ciphertext, b"wrong").is_none());
+
+        let decrypted = decrypt_hwp5_stream(&ciphertext, b"test1234");
+        assert_eq!(decrypted.len(), padded);
+        assert_eq!(&decrypted[..payload.len()], payload.as_slice());
+        assert!(decrypted[payload.len()..].iter().all(|byte| *byte == 0));
+        let mut inflated = Vec::new();
+        DeflateDecoder::new(decrypted.as_slice())
+            .read_to_end(&mut inflated)
+            .unwrap();
+        assert_eq!(inflated, plain);
+    }
+
+    #[test]
+    fn hwp5_trailer_aligned_payload_has_no_padding_and_raw_streams_count_themselves() {
+        let payload = [7_u8; 32];
+        let ciphertext = encrypt_hwp5_stream(&payload, false, b"pw");
+        assert_eq!(ciphertext.len(), 32 + 32 + 8);
+        let trailer = inspect_hwp5_stream_trailer(&ciphertext, b"pw").unwrap();
+        assert_eq!(trailer.padded_payload_len, 32);
+        assert_eq!(trailer.plain_crc32, crc32fast::hash(&payload));
+        assert_eq!(trailer.plain_size, 32);
+        assert_eq!(decrypt_hwp5_stream(&ciphertext, b"pw"), payload);
+    }
+
+    fn sample(name: &str) -> Vec<u8> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../samples")
+            .join(name);
+        std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+    }
+
+    struct ManifestEntry {
+        path: String,
+        media_type: String,
+        iv: String,
+        salt: String,
+    }
+
+    fn manifest_entries(package: &[u8]) -> Vec<ManifestEntry> {
+        let mut archive = ZipArchive::new(Cursor::new(package)).unwrap();
+        let mut manifest = String::new();
+        archive
+            .by_name(HWPX_MANIFEST_PATH)
+            .unwrap()
+            .read_to_string(&mut manifest)
+            .unwrap();
+        let document = XmlDocument::parse(&manifest).unwrap();
+        document
+            .descendants()
+            .filter(|node| node.is_element() && node.tag_name().name() == "file-entry")
+            .map(|entry| {
+                let encryption = hwpx_child(entry, "encryption-data").unwrap();
+                ManifestEntry {
+                    path: hwpx_attribute(entry, "full-path").unwrap(),
+                    media_type: hwpx_attribute(entry, "media-type").unwrap(),
+                    iv: hwpx_attribute(
+                        hwpx_child(encryption, "algorithm").unwrap(),
+                        "initialisation-vector",
+                    )
+                    .unwrap(),
+                    salt: hwpx_attribute(hwpx_child(encryption, "key-derivation").unwrap(), "salt")
+                        .unwrap(),
+                }
+            })
+            .collect()
+    }
+
+    fn zip_names(package: &[u8]) -> Vec<String> {
+        let archive = ZipArchive::new(Cursor::new(package)).unwrap();
+        archive.file_names().map(str::to_string).collect()
+    }
+
+    // [lily] 같은 문서의 한컴 평문/암호 HWPX 쌍과 우리 출력의 꼴을 맞춘다.
+    #[test]
+    fn hwpx_package_matches_hancom_encrypted_layout() {
+        let hancom = sample("HWP5-password-123456.hwpx");
+        let plain = sample("HWP5-nopassword-123456.hwpx");
+        let ours = encrypt_hwpx_package(&plain, b"123456").unwrap();
+
+        let hancom_entries = manifest_entries(&hancom);
+        let our_entries = manifest_entries(&ours);
+        let key = |entries: &[ManifestEntry]| {
+            let mut pairs: Vec<(String, String)> = entries
+                .iter()
+                .map(|entry| (entry.path.to_ascii_lowercase(), entry.media_type.clone()))
+                .collect();
+            pairs.sort();
+            pairs
+        };
+        assert_eq!(key(&our_entries), key(&hancom_entries));
+        for entries in [&hancom_entries, &our_entries] {
+            assert!(entries.iter().all(|entry| entry.iv == entry.salt));
+        }
+
+        for package in [&hancom, &ours] {
+            assert!(!zip_names(package)
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(HWPX_PREVIEW_IMAGE_PATH)));
+            let mut archive = ZipArchive::new(Cursor::new(package.as_slice())).unwrap();
+            for entry in manifest_entries(package) {
+                let file = archive.by_name(&entry.path).unwrap();
+                assert_eq!(
+                    file.compression(),
+                    CompressionMethod::Stored,
+                    "{}",
+                    entry.path
+                );
+                assert!(file.size().is_multiple_of(16), "{}", entry.path);
+            }
+        }
+
+        let ours_plain = decrypt_hwpx_package(&ours, b"123456").unwrap().unwrap();
+        let hancom_plain = decrypt_hwpx_package(&hancom, b"123456").unwrap().unwrap();
+        for package in [&ours_plain, &hancom_plain] {
+            let mut archive = ZipArchive::new(Cursor::new(package.as_slice())).unwrap();
+            let mut section = String::new();
+            archive
+                .by_name("Contents/section0.xml")
+                .unwrap()
+                .read_to_string(&mut section)
+                .unwrap();
+            assert!(section.contains("<hs:sec"));
+        }
+        assert!(decrypt_hwpx_package(&ours, b"wrong").is_err());
     }
 }

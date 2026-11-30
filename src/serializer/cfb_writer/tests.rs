@@ -1802,3 +1802,61 @@ fn test_compressed_ole_storage_payload_is_deflated() {
     );
     assert_eq!(&payload[4..], &ole_cfb[..]);
 }
+
+// [lily] 한컴 2024가 저장한 암호 HWP5와 우리 암호 저장의 스트림 꼴을 맞춘다.
+// 한컴 뷰어는 스트림 꼬리(CRC32·길이·표식)로 비밀번호를 확인하므로, 꼬리가 없던 예전
+// 출력은 rhwp 에서는 열려도 한컴 뷰어에서는 "암호가 안 풀렸다".
+#[test]
+fn test_password_hwp_matches_hancom_stream_layout() {
+    use crate::parser::cfb_reader::CfbReader;
+    use crate::password_crypto::inspect_hwp5_stream_trailer;
+
+    const PASSWORD: &[u8] = b"123456";
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("samples/hwp3-sample16-hwp5-2024-password-123456.hwp");
+    let hancom = std::fs::read(path).expect("한컴 암호 HWP5 fixture");
+    let doc = crate::parser::parse_hwp_with_password(&hancom, PASSWORD).expect("fixture 열기");
+    let ours = serialize_hwp_with_password(&doc, PASSWORD).expect("암호 저장");
+
+    let encrypted = |name: &str| {
+        name == "/DocInfo"
+            || name.starts_with("/BodyText/")
+            || name.starts_with("/BinData/")
+            || name.starts_with("/Scripts/")
+    };
+    for (label, bytes) in [("hancom", &hancom), ("ours", &ours)] {
+        let mut cfb = CfbReader::open(bytes).expect("CFB");
+        let header = cfb.read_file_header().expect("FileHeader");
+        let flags = u32::from_le_bytes(header[36..40].try_into().unwrap());
+        assert_eq!(flags & 0x07, 0x03, "{label}: 압축+암호, 배포용 아님");
+        assert_eq!(u32::from_le_bytes(header[44..48].try_into().unwrap()), 4);
+
+        let streams = cfb.list_streams();
+        assert!(
+            !streams.iter().any(|s| s == "/PrvImage" || s == "/PrvText"),
+            "{label}: 암호 문서는 미리보기 스트림이 없다: {streams:?}"
+        );
+        let mut checked = 0;
+        for name in streams.iter().filter(|name| encrypted(name)) {
+            let raw = cfb.read_stream_raw(name).expect("stream");
+            let trailer = inspect_hwp5_stream_trailer(&raw, PASSWORD)
+                .unwrap_or_else(|| panic!("{label}: {name} 에 한컴 꼬리가 없다"));
+            assert_eq!(trailer.padded_payload_len % 16, 0);
+            let plain = crate::password_crypto::decrypt_hwp5_stream(&raw, PASSWORD);
+            let inflated = decompress_stream(&plain).expect("raw-DEFLATE");
+            assert_eq!(trailer.plain_size as usize, inflated.len(), "{label}: {name}");
+            assert_eq!(trailer.plain_crc32, crc32fast::hash(&inflated), "{label}: {name}");
+            checked += 1;
+        }
+        assert!(checked >= 4, "{label}: 암호 스트림 {checked}개");
+        let doc_info = cfb.read_stream_raw("/DocInfo").unwrap();
+        assert!(inspect_hwp5_stream_trailer(&doc_info, b"wrong").is_none());
+    }
+
+    let reopened = crate::parser::parse_hwp_with_password(&ours, PASSWORD).expect("다시 열기");
+    assert_eq!(
+        reopened.sections.iter().map(|s| s.paragraphs.len()).sum::<usize>(),
+        doc.sections.iter().map(|s| s.paragraphs.len()).sum::<usize>()
+    );
+    assert!(crate::parser::parse_hwp_with_password(&ours, b"wrong").is_err());
+}

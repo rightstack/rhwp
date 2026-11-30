@@ -331,7 +331,7 @@ fn write_hwp_cfb(
     };
     streams.push((
         "/DocInfo".to_string(),
-        encrypt_if_password(doc_info_data, password),
+        encrypt_if_password(doc_info_data, compressed, password),
     ));
 
     // 3. /BodyText/Section{N} (조건부 압축)
@@ -342,7 +342,7 @@ fn write_hwp_cfb(
         } else {
             section_bytes.clone()
         };
-        streams.push((path, encrypt_if_password(data, password)));
+        streams.push((path, encrypt_if_password(data, compressed, password)));
     }
 
     // 4. /BinData/BIN{XXXX}.{ext}
@@ -369,7 +369,10 @@ fn write_hwp_cfb(
                 // 상태와 같아야 한다. 다르면(암호 저장의 압축 강제 등) 읽는 쪽이
                 // 압축 바이트를 원본으로 오해해 조용히 깨지므로 통과시키지 않는다.
                 Some(stored) if stored.compressed == should_compress => {
-                    streams.push((path, encrypt_if_password(stored.bytes, password)));
+                    streams.push((
+                        path,
+                        encrypt_if_password(stored.bytes, stored.compressed, password),
+                    ));
                     continue;
                 }
                 Some(_) => {
@@ -380,7 +383,7 @@ fn write_hwp_cfb(
                         path.clone(),
                         ContentLossReason::StoredCompressionMismatch,
                     ));
-                    streams.push((path, encrypt_if_password(Vec::new(), password)));
+                    streams.push((path, encrypt_if_password(Vec::new(), false, password)));
                     continue;
                 }
                 // HWPX ZIP·인메모리 항목처럼 원본 HWP5 저장 형태가 없는 경우에는
@@ -394,7 +397,7 @@ fn write_hwp_cfb(
                         path.clone(),
                         ContentLossReason::RawPassthroughUnavailable,
                     ));
-                    streams.push((path, encrypt_if_password(Vec::new(), password)));
+                    streams.push((path, encrypt_if_password(Vec::new(), false, password)));
                     continue;
                 }
             },
@@ -423,10 +426,15 @@ fn write_hwp_cfb(
         } else {
             payload
         };
-        streams.push((path, encrypt_if_password(data, password)));
+        streams.push((path, encrypt_if_password(data, should_compress, password)));
     }
 
     // 5. 미리보기 데이터 (PrvImage, PrvText)
+    //
+    // [lily] 비밀번호 문서에는 미리보기를 쓰지 않는다. 한컴 2024가 저장한 암호 HWP5
+    // (`samples/hwp3-sample16-hwp5-2024-password-123456.hwp`)에는 PrvImage·PrvText
+    // 스트림이 없다. 둘 다 암호화되지 않는 스트림이라 쓰면 본문이 평문으로 샌다.
+    let preview = if password.is_some() { &None } else { preview };
     if let Some(ref prv) = preview {
         if let Some(ref image) = prv.image {
             streams.push(("/PrvImage".to_string(), image.data.clone()));
@@ -447,7 +455,7 @@ fn write_hwp_cfb(
         let payload = if password.is_some()
             && (path.starts_with("/Scripts/") || path.starts_with("/BinData/"))
         {
-            encrypt_if_password(data.clone(), password)
+            encrypt_if_password(data.clone(), compressed, password)
         } else {
             data.clone()
         };
@@ -463,9 +471,10 @@ fn write_hwp_cfb(
     mini_cfb::build_cfb(&named_streams).map_err(|e| SerializeError::CfbError(e))
 }
 
-fn encrypt_if_password(data: Vec<u8>, password: Option<&[u8]>) -> Vec<u8> {
+/// `compressed`는 `data`가 raw-DEFLATE 인지 — 한컴 꼬리의 CRC32·길이는 압축 푼 평문 기준이다.
+fn encrypt_if_password(data: Vec<u8>, compressed: bool, password: Option<&[u8]>) -> Vec<u8> {
     match password {
-        Some(value) => encrypt_hwp5_stream(&data, value),
+        Some(value) => encrypt_hwp5_stream(&data, compressed, value),
         None => data,
     }
 }

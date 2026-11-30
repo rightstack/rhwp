@@ -166,7 +166,7 @@ pub fn decrypt_password_protected_limited(
 
 #[cfg(test)]
 pub(super) fn encrypt_password_stream_for_test(raw: &[u8], password: &[u8]) -> Vec<u8> {
-    crate::password_crypto::encrypt_hwp5_stream(raw, password)
+    crate::password_crypto::encrypt_hwp5_stream_raw(raw, password)
 }
 
 /// 배포용 ViewText section을 복호화한다.
