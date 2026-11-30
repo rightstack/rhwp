@@ -1376,6 +1376,7 @@ impl DocumentCore {
         // 대상 셀의 적용 직전 id — 아래 borrow 블록이 정상 완료되면 채워진다.
         let mut target_bf_before = 0u16;
 
+        let mut lily_size_changed = false;
         let (needs_reflow, reflow_para_count) = {
             let mut needs_reflow = false;
             let mut size_changed = false;
@@ -1457,6 +1458,7 @@ impl DocumentCore {
                 cell.border_fill_id = v;
             }
             if size_changed {
+                lily_size_changed = true;
                 table.update_ctrl_dimensions();
                 if !width_changed {
                     // 행마다 칸 경계가 다르면 열별 최댓값 합은 실제 표 너비보다 크다.
@@ -1471,6 +1473,9 @@ impl DocumentCore {
             }
             (needs_reflow, table.cells[cell_idx].paragraphs.len())
         };
+        if lily_size_changed {
+            self.lily_forget_row_floor(section_idx, parent_para_idx, control_idx);
+        }
 
         if needs_reflow {
             let para_count = reflow_para_count;
@@ -2236,6 +2241,30 @@ impl DocumentCore {
         neighbor_changes
     }
 
+    /// [lily] 표의 지난 측정(행 높이 하한 `floor_rows_to_prev` 의 기준)을 버린다 — 칸 크기를 명시로 바꿀 때.
+    ///
+    /// 편집 세션 재측정은 행 높이를 "로드 시점 배분" 아래로 내리지 않는다(내용이 자라 다른 행을 잠식하지 않게).
+    /// 그런데 스냅샷 복원(실행 취소)은 측정을 통째로 지워 복원 직후 측정이 새 기준이 되므로, 행을 키운 뒤 다른
+    /// 크기 조정을 실행 취소하면 키운 높이가 하한이 되어 그 행을 줄여도 선언만 바뀌고 옛 높이로 그려졌다
+    /// (불러온 문서의 높은 행도 같다). 사용자가 준 크기는 하한보다 앞서므로 이 표의 지난 측정을 버린다 —
+    /// 다음 측정이 새 기준이 된다.
+    pub(crate) fn lily_forget_row_floor(
+        &mut self,
+        section_idx: usize,
+        parent_para_idx: usize,
+        control_idx: usize,
+    ) {
+        let keep = |t: &crate::renderer::height_measurer::MeasuredTable| {
+            !(t.para_index == parent_para_idx && t.control_index == control_idx)
+        };
+        if let Some(section) = self.measured_sections.get_mut(section_idx) {
+            section.tables.retain(keep);
+        }
+        if let Some(tables) = self.measured_tables.get_mut(section_idx) {
+            tables.retain(keep);
+        }
+    }
+
     /// 여러 셀의 width/height를 한 번에 조절한다 (네이티브).
     ///
     /// json 형식: `[{"cellIdx":0,"widthDelta":150},{"cellIdx":2,"heightDelta":-100}]`
@@ -2466,6 +2495,9 @@ impl DocumentCore {
         // 셀 업데이트 적용
         let table = self.get_table_mut(section_idx, parent_para_idx, control_idx)?;
         let reflow_cells = Self::apply_cell_resize_updates(table, &updates);
+        if updates.iter().any(|u| u.height_delta != 0) {
+            self.lily_forget_row_floor(section_idx, parent_para_idx, control_idx);
+        }
 
         // 너비가 변경된 셀의 모든 문단에 대해 line_segs 재계산 (텍스트 리플로우)
         self.reflow_table_cell_paragraphs(section_idx, parent_para_idx, control_idx, &reflow_cells);

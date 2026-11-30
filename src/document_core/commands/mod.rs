@@ -20,6 +20,8 @@ pub(crate) mod picture_transform_journal;
 // [#3565] 대형 문서 결함을 이분법으로 좁히기 위한 쪽 범위 추출.
 pub mod page_extract;
 mod table_ops;
+#[cfg(test)]
+mod lily_table_height_tests; // [lily] 새 표 행 높이 · 실행 취소 뒤 줄이기
 mod text_editing;
 // [#5769] Stage 4 — 구역 raw 저널. SectionRawCapture 타입이 DocumentCore 필드로
 // 쓰이므로 pub(crate).

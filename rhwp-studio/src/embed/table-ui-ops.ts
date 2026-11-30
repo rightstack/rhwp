@@ -645,8 +645,25 @@ function applySizes(w: WasmBridge, ref: EmbedTableRefV1, newCols: number[] | nul
     if (u.widthDelta !== undefined || u.heightDelta !== undefined) updates.push(u);
   }
   if (!updates.length) return false;
+  if (newRows) dropHeightSlack(w, ref);
   w.resizeTableCells(ref.sec, ref.ppi, ref.ci, updates);
   return true;
+}
+
+/**
+ * [lily] 표 개체 높이(`common.height`)를 행 선언 합에 맞춘다 — 행 높이를 절댓값으로 주기 직전에.
+ * 개체 높이가 행 선언 합보다 크면(한컴 저장본처럼 칸 선언이 여백 합뿐인 표) 엔진 `apply_cell_resize_updates` 가 그 차이를
+ * "표시 여유"로 남기고 조판이 마지막 행을 그만큼 늘린다. 여기 크기는 모두 그려진 높이 기준 절댓값이라 여유가 필요 없다.
+ * 칸 속성 쓰기는 `update_ctrl_dimensions` 로 개체 높이 = 행 선언 합을 다시 세므로 칸 하나를 +1 했다 되돌린다(칸 크기 그대로).
+ * 새 표는 만들 때부터 여유가 없다(`create_table_with_options_native`).
+ */
+function dropHeightSlack(w: WasmBridge, ref: EmbedTableRefV1): void {
+  try {
+    const h = w.getCellProperties(ref.sec, ref.ppi, ref.ci, 0).height;
+    if (typeof h !== 'number' || h <= 0) return;
+    w.setCellProperties(ref.sec, ref.ppi, ref.ci, 0, { height: h + 1 });
+    w.setCellProperties(ref.sec, ref.ppi, ref.ci, 0, { height: h });
+  } catch { /* 모름 — 엔진 그대로 */ }
 }
 
 const widthsOf = (w: WasmBridge, ref: EmbedTableRefV1, cols: number) =>
