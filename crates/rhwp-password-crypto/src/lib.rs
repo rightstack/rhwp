@@ -286,6 +286,102 @@ fn hwp5_plain_check(payload: &[u8], compressed: bool) -> (u32, u32) {
     (crc32fast::hash(payload), payload.len() as u32)
 }
 
+// [lily] 한컴 암호 HWP5 의 DocInfo 첫 레코드(HWPTAG_DOCUMENT_PROPERTIES, tag 16)는
+// 평문 문서의 26바이트 앞에 256바이트가 더 붙은 282바이트다(fixture
+// `hwp3-sample16-hwp5-2024-password-123456.hwp`). 이 256바이트는 배포용 문서와 같은
+// MSVC rand LCG 띠(키 = rand & 0xff, 길이 = (rand & 0x0f) + 1)를 그대로 늘어놓은
+// 것으로, fixture 값은 시드 `0x??673C44` 로 256바이트 전부 재현된다(다른 내용은 없다).
+// 한컴은 암호 문서면 이 256바이트를 건너뛰고 문서 속성을 읽는다. 앞붙이가 없던 예전
+// 출력은 한컴에서 암호는 풀렸지만 구역 수 등을 엉뚱한 자리에서 읽어 본문이 비었다.
+const HWP5_DOC_PROPERTIES_TAG: u32 = 16;
+const HWP5_DOC_PROPERTIES_PREFIX_BYTES: usize = 256;
+const HWP5_DOC_PROPERTIES_MIN_BYTES: usize = 26;
+
+/// 한컴 암호 HWP5 문서 속성 앞붙이(256바이트 LCG 띠)를 시드로 만든다.
+pub fn hwp5_doc_properties_prefix(seed: u32) -> [u8; HWP5_DOC_PROPERTIES_PREFIX_BYTES] {
+    let mut state = seed;
+    let mut rand = || {
+        state = state.wrapping_mul(214_013).wrapping_add(2_531_011);
+        (state >> 16) & 0x7fff
+    };
+    let mut output = [0_u8; HWP5_DOC_PROPERTIES_PREFIX_BYTES];
+    let (mut remaining, mut key) = (0_u32, 0_u8);
+    for byte in output.iter_mut() {
+        if remaining == 0 {
+            key = rand() as u8;
+            remaining = (rand() & 0x0f) + 1;
+        }
+        *byte = key;
+        remaining -= 1;
+    }
+    output
+}
+
+fn hwp5_first_record(doc_info: &[u8]) -> Option<(u32, usize, usize)> {
+    let header = u32::from_le_bytes(doc_info.get(..4)?.try_into().ok()?);
+    let size = (header >> 20) as usize;
+    if size == 0xfff {
+        let size = u32::from_le_bytes(doc_info.get(4..8)?.try_into().ok()?) as usize;
+        return Some((header, 8, size));
+    }
+    Some((header, 4, size))
+}
+
+fn hwp5_rebuild_first_record(doc_info: &[u8], header: u32, body: &[u8], rest_at: usize) -> Vec<u8> {
+    let tag_level = header & 0x000f_ffff;
+    let mut output = Vec::with_capacity(doc_info.len() + body.len());
+    if body.len() >= 0xfff {
+        output.extend_from_slice(&(tag_level | (0xfff << 20)).to_le_bytes());
+        output.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    } else {
+        output.extend_from_slice(&(tag_level | ((body.len() as u32) << 20)).to_le_bytes());
+    }
+    output.extend_from_slice(body);
+    output.extend_from_slice(&doc_info[rest_at..]);
+    output
+}
+
+/// 평문 DocInfo 레코드열의 문서 속성 앞에 한컴 암호 문서 앞붙이를 넣는다.
+/// 첫 레코드가 문서 속성이 아니면 그대로 돌려준다.
+pub fn add_hwp5_password_doc_properties_prefix(
+    doc_info: &[u8],
+) -> Result<Vec<u8>, PasswordCryptoError> {
+    let Some((header, offset, size)) = hwp5_first_record(doc_info) else {
+        return Ok(doc_info.to_vec());
+    };
+    if header & 0x3ff != HWP5_DOC_PROPERTIES_TAG || doc_info.len() < offset + size {
+        return Ok(doc_info.to_vec());
+    }
+    let mut seed = [0_u8; 4];
+    getrandom::fill(&mut seed).map_err(|error| PasswordCryptoError::Random(error.to_string()))?;
+    let mut body = hwp5_doc_properties_prefix(u32::from_le_bytes(seed)).to_vec();
+    body.extend_from_slice(&doc_info[offset..offset + size]);
+    Ok(hwp5_rebuild_first_record(
+        doc_info,
+        header,
+        &body,
+        offset + size,
+    ))
+}
+
+/// 한컴 암호 HWP5 DocInfo 의 문서 속성 앞붙이를 뗀다. 앞붙이가 없으면 `None`.
+pub fn strip_hwp5_password_doc_properties_prefix(doc_info: &[u8]) -> Option<Vec<u8>> {
+    let (header, offset, size) = hwp5_first_record(doc_info)?;
+    if header & 0x3ff != HWP5_DOC_PROPERTIES_TAG
+        || size < HWP5_DOC_PROPERTIES_PREFIX_BYTES + HWP5_DOC_PROPERTIES_MIN_BYTES
+        || doc_info.len() < offset + size
+    {
+        return None;
+    }
+    let body = &doc_info[offset + HWP5_DOC_PROPERTIES_PREFIX_BYTES..offset + size];
+    Some(hwp5_rebuild_first_record(
+        doc_info,
+        header,
+        body,
+        offset + size,
+    ))
+}
+
 /// 꼬리 없이 bit-CFB만 적용한다(옛 rhwp 출력·외부 벡터 시험용).
 pub fn encrypt_hwp5_stream_raw(plaintext: &[u8], password: &[u8]) -> Vec<u8> {
     hwp5_transform(plaintext, password, true)
@@ -1347,5 +1443,42 @@ mod tests {
             assert!(section.contains("<hs:sec"));
         }
         assert!(decrypt_hwpx_package(&ours, b"wrong").is_err());
+    }
+
+    // [lily] 한컴 fixture 의 문서 속성 앞붙이 256바이트가 LCG 띠(시드 0x00673C44)와 같다.
+    #[test]
+    fn hwp5_doc_properties_prefix_matches_hancom_fixture() {
+        const HANCOM: &str = "bebebebebe8e1818181818181818188e8e8e8e8e8e8e8ecccccccccccccccccccccccccccccc383838383838383838383838bfbfbfbfbfbfbfb6b6b6b6b6b6b6b6b6b69999999999999999999999999909090977777777777777777759595959595959595959595959595959e1e1e18989fbfbfbfbfbfbfbfbfbfb0f0f0f0f0f0f0f0f0f0f0f0f0f0fffffffffffff03030303030303030303eaeaeaeaeaeaeaeaeaeaeaea75767676040404040404040404040404044949494949acacacacacac6c6c6c6c6c6c6c6ce0e0e0e0e0fefefefefefefefefefefefefefed9d9d9d9d9d9d9d9d9d9d9d9d9d92a2a2a2a2a2a2a2a2a2d2d2d2d2d2d2d2d2d2d2d2d2d";
+        let expected: Vec<u8> = (0..HANCOM.len())
+            .step_by(2)
+            .map(|index| u8::from_str_radix(&HANCOM[index..index + 2], 16).unwrap())
+            .collect();
+        assert_eq!(hwp5_doc_properties_prefix(0x0067_3C44).to_vec(), expected);
+    }
+
+    #[test]
+    fn hwp5_doc_properties_prefix_round_trip() {
+        let props = [
+            1_u8, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0x45, 0, 0, 0,
+        ];
+        let mut doc_info = (16_u32 | ((props.len() as u32) << 20))
+            .to_le_bytes()
+            .to_vec();
+        doc_info.extend_from_slice(&props);
+        doc_info.extend_from_slice(&(17_u32 | (4 << 20)).to_le_bytes());
+        doc_info.extend_from_slice(&[9, 9, 9, 9]);
+
+        let wrapped = add_hwp5_password_doc_properties_prefix(&doc_info).unwrap();
+        assert_eq!(wrapped.len(), doc_info.len() + 256);
+        assert_eq!(
+            u32::from_le_bytes(wrapped[..4].try_into().unwrap()) >> 20,
+            282
+        );
+        assert_eq!(&wrapped[4 + 256..4 + 282], &props);
+        assert_eq!(
+            strip_hwp5_password_doc_properties_prefix(&wrapped).unwrap(),
+            doc_info
+        );
+        assert!(strip_hwp5_password_doc_properties_prefix(&doc_info).is_none());
     }
 }

@@ -324,6 +324,19 @@ fn write_hwp_cfb(
     streams.push(("/FileHeader".to_string(), header_bytes.to_vec()));
 
     // 2. /DocInfo (조건부 압축)
+    //
+    // [lily] 암호 문서는 한컴처럼 문서 속성 레코드 앞에 256바이트 앞붙이를 넣는다.
+    // 없으면 한컴이 암호는 풀어도 문서 속성(구역 수 등)을 엉뚱한 자리에서 읽어 본문이
+    // 빈다(2026-11-30 영일 한컴뷰어 실기 "hwp 에는 내용이 없네?").
+    let doc_info_owned;
+    let doc_info_bytes = if password.is_some() {
+        doc_info_owned =
+            crate::password_crypto::add_hwp5_password_doc_properties_prefix(doc_info_bytes)
+                .map_err(|error| SerializeError::CryptoError(error.to_string()))?;
+        doc_info_owned.as_slice()
+    } else {
+        doc_info_bytes
+    };
     let doc_info_data = if compressed {
         compress_stream(doc_info_bytes)?
     } else {

@@ -341,6 +341,17 @@ fn validate_password_encryption(file_header: &header::FileHeader) -> Result<(), 
     Ok(())
 }
 
+/// [lily] 한컴 암호 HWP5 는 문서 속성 레코드 앞에 256바이트 앞붙이가 있다
+/// (`password_crypto::strip_hwp5_password_doc_properties_prefix`). 떼지 않으면 앞붙이를
+/// 문서 속성(구역 수 등)으로 읽고, DocInfo 원본 재사용 저장에 282바이트 레코드가
+/// 그대로 나간다(평문 저장은 한컴에서 문서 속성이 깨지고, 암호 저장은 앞붙이가 둘).
+fn strip_password_doc_properties_prefix(data: Vec<u8>, encrypted: bool) -> Vec<u8> {
+    if !encrypted {
+        return data;
+    }
+    crate::password_crypto::strip_hwp5_password_doc_properties_prefix(&data).unwrap_or(data)
+}
+
 fn parse_doc_info_stream(
     data: &[u8],
     encrypted: bool,
@@ -452,6 +463,7 @@ fn parse_hwp_with_cfb(
     decompression_budget
         .consume(doc_info_data.len())
         .map_err(ParseError::CfbError)?;
+    let doc_info_data = strip_password_doc_properties_prefix(doc_info_data, encrypted);
     let (mut doc_info, doc_properties) = parse_doc_info_stream(&doc_info_data, encrypted)?;
     doc_info.raw_stream = Some(doc_info_data);
 
@@ -940,6 +952,7 @@ fn parse_hwp_with_lenient(
     decompression_budget
         .consume(doc_info_data.len())
         .map_err(ParseError::CfbError)?;
+    let doc_info_data = strip_password_doc_properties_prefix(doc_info_data, encrypted);
     let (mut doc_info, doc_properties) = parse_doc_info_stream(&doc_info_data, encrypted)?;
     doc_info.raw_stream = Some(doc_info_data);
 

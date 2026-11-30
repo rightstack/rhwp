@@ -1844,19 +1844,54 @@ fn test_password_hwp_matches_hancom_stream_layout() {
             assert_eq!(trailer.padded_payload_len % 16, 0);
             let plain = crate::password_crypto::decrypt_hwp5_stream(&raw, PASSWORD);
             let inflated = decompress_stream(&plain).expect("raw-DEFLATE");
-            assert_eq!(trailer.plain_size as usize, inflated.len(), "{label}: {name}");
-            assert_eq!(trailer.plain_crc32, crc32fast::hash(&inflated), "{label}: {name}");
+            assert_eq!(
+                trailer.plain_size as usize,
+                inflated.len(),
+                "{label}: {name}"
+            );
+            assert_eq!(
+                trailer.plain_crc32,
+                crc32fast::hash(&inflated),
+                "{label}: {name}"
+            );
             checked += 1;
         }
         assert!(checked >= 4, "{label}: 암호 스트림 {checked}개");
+
+        // 문서 속성 = 256바이트 앞붙이 + 26바이트(구역 수 1).
+        let doc_info_raw = cfb.read_stream_raw("/DocInfo").unwrap();
+        let doc_info = decompress_stream(&crate::password_crypto::decrypt_hwp5_stream(
+            &doc_info_raw,
+            PASSWORD,
+        ))
+        .unwrap();
+        let first = u32::from_le_bytes(doc_info[..4].try_into().unwrap());
+        assert_eq!(first & 0x3ff, 16, "{label}");
+        assert_eq!(first >> 20, 282, "{label}: 문서 속성 크기");
+        assert_eq!(u16::from_le_bytes([doc_info[4 + 256], doc_info[5 + 256]]), 1, "{label}");
         let doc_info = cfb.read_stream_raw("/DocInfo").unwrap();
         assert!(inspect_hwp5_stream_trailer(&doc_info, b"wrong").is_none());
     }
 
     let reopened = crate::parser::parse_hwp_with_password(&ours, PASSWORD).expect("다시 열기");
     assert_eq!(
-        reopened.sections.iter().map(|s| s.paragraphs.len()).sum::<usize>(),
-        doc.sections.iter().map(|s| s.paragraphs.len()).sum::<usize>()
+        reopened
+            .sections
+            .iter()
+            .map(|s| s.paragraphs.len())
+            .sum::<usize>(),
+        doc.sections
+            .iter()
+            .map(|s| s.paragraphs.len())
+            .sum::<usize>()
     );
     assert!(crate::parser::parse_hwp_with_password(&ours, b"wrong").is_err());
+    assert_eq!(doc.doc_properties.section_count, 1, "파서가 앞붙이를 뗀다");
+
+    // 평문으로 다시 저장하면 앞붙이 없는 26바이트 문서 속성이다.
+    let plain = serialize_hwp(&doc).expect("평문 저장");
+    let mut cfb = CfbReader::open(&plain).expect("CFB");
+    let doc_info = cfb.read_doc_info(true).expect("DocInfo");
+    let first = u32::from_le_bytes(doc_info[..4].try_into().unwrap());
+    assert_eq!((first & 0x3ff, first >> 20), (16, 26));
 }
