@@ -69,7 +69,7 @@ export interface EmbedPictureUpdateItemV1 extends EmbedPictureRefV1 {
   rotationDeg?: number;
   description?: string;
   locked?: boolean;
-  order?: 'front' | 'back';
+  order?: 'front' | 'back' | 'forward' | 'backward';
 }
 export interface EmbedPictureUpdateV1 { items: EmbedPictureUpdateItemV1[]; select?: boolean }
 export interface EmbedPictureRefsV1 { items: EmbedPictureRefV1[] }
@@ -145,7 +145,7 @@ export function parsePictureUpdate(value: Record<string, unknown>): EmbedPicture
       it.locked = o.locked;
     }
     if (o.order !== undefined) {
-      if (o.order !== 'front' && o.order !== 'back') throw new Error(`${key}.order must be 'front' or 'back'`);
+      if (o.order !== 'front' && o.order !== 'back' && o.order !== 'forward' && o.order !== 'backward') throw new Error(`${key}.order must be 'front', 'back', 'forward' or 'backward'`);
       it.order = o.order;
     }
     return it;
@@ -354,12 +354,33 @@ function zRange(wasm: WasmBridge, sec: number): { min: number; max: number } {
   return min === Infinity ? { min: 0, max: 0 } : { min, max };
 }
 
+/** 구역 안 본문 그림들의 (저장된 z, 문단, 컨트롤) — 한 칸 이동의 이웃을 찾는 데 쓴다 */
+function pictureZList(wasm: WasmBridge, sec: number): Array<{ z: number; para: number; ci: number }> {
+  const seen = new Set<string>();
+  const out: Array<{ z: number; para: number; ci: number }> = [];
+  for (let p = 0; p < wasm.pageCount; p++) {
+    for (const c of layoutOf(wasm, p)) {
+      if (c.secIdx !== sec || !isBodyImage(c)) continue;
+      const key = `${c.paraIdx}:${c.controlIdx}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      let z = typeof c.zOrder === 'number' ? c.zOrder : 0;
+      try { const v = (wasm.getPictureProperties(c.secIdx!, c.paraIdx!, c.controlIdx!) as unknown as Record<string, unknown>).zOrder; if (typeof v === 'number') z = v; } catch { /* 레이아웃 값 */ }
+      out.push({ z, para: c.paraIdx!, ci: c.controlIdx! });
+    }
+  }
+  return out;
+}
+
 /** 그림마다 바꿈을 snapshot 하나로(실행 취소 한 단계). 끝나면 그 그림들을 다시 고른다(select:false 가 아니면) */
 export function updatePictures(ih: InputHandler, wasm: WasmBridge, req: EmbedPictureUpdateV1): { ok: boolean } {
   if (!req.items.length) return { ok: true };
   const z = new Map<number, { min: number; max: number }>();
   for (const it of req.items) if (it.order && !z.has(it.sec)) z.set(it.sec, zRange(wasm, it.sec));
   let ok = true;
+  // 한 칸 이동(forward·backward)용 — 구역마다 한 번 읽고, 바꿀 때마다 갱신한다
+  const zl = new Map<number, Array<{ z: number; para: number; ci: number }>>();
+  for (const it of req.items) if ((it.order === 'forward' || it.order === 'backward') && !zl.has(it.sec)) zl.set(it.sec, pictureZList(wasm, it.sec));
   ih.executeOperation({
     kind: 'snapshot',
     operationType: 'insertPicture',
@@ -398,7 +419,27 @@ export function updatePictures(ih: InputHandler, wasm: WasmBridge, req: EmbedPic
           if (it.locked !== undefined) rest.sizeProtect = it.locked;
           if (it.order) {
             const r = z.get(it.sec)!;
-            if (it.order === 'front') { r.max += 1; rest.zOrder = r.max; } else { r.min -= 1; rest.zOrder = r.min; }
+            if (it.order === 'front') { r.max += 1; rest.zOrder = r.max; }
+            else if (it.order === 'back') { r.min -= 1; rest.zOrder = r.min; }
+            else {
+              // shape 의 changeShapeZOrder 와 같다: (z, 문단, 컨트롤) 순으로 세워 이웃 하나를 보고,
+              // z 가 같으면 나만 ±1, 다르면 이웃과 z 를 맞바꾼다(맨 끝이면 아무 일 없음)
+              const list = zl.get(it.sec)!;
+              list.sort((a, b) => a.z - b.z || a.para - b.para || a.ci - b.ci);
+              const pos = list.findIndex((e) => e.para === it.para && e.ci === it.ci);
+              const nb = pos < 0 ? undefined : list[pos + (it.order === 'forward' ? 1 : -1)];
+              if (pos >= 0 && nb) {
+                const me = list[pos];
+                const dir = it.order === 'forward' ? 1 : -1;
+                if (me.z === nb.z) { me.z += dir; rest.zOrder = me.z; }
+                else {
+                  const mz = me.z;
+                  me.z = nb.z; nb.z = mz;
+                  rest.zOrder = me.z;
+                  set({ sec: it.sec, para: nb.para, ci: nb.ci }, { zOrder: nb.z });
+                }
+              }
+            }
           }
           if (Object.keys(rest).length) set(it, rest);
         } catch {

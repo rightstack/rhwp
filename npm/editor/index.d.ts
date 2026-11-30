@@ -778,7 +778,7 @@ export interface RhwpPictureRef { sec: number; para: number; ci: number }
 /** [lily] 떠 있는 그림: 쪽(0부터) · 가운데(쪽 종이 기준 mm) · 돌리기 전 크기(mm) · 각도(-180, 180] · 설명 · 잠금(크기 고정) · z */
 export interface RhwpPictureInfo extends RhwpPictureRef { page: number; cxMm: number; cyMm: number; widthMm: number; heightMm: number; rotationDeg: number; description: string; locked: boolean; zOrder: number }
 /** [lily] 그림 고치기: 그림(png) · 돌리기 전 크기(가운데 유지) · 옮기기 · 각도 · 설명 · 잠금 · 맨 앞/맨 뒤 */
-export interface RhwpPictureUpdate extends RhwpPictureRef { png?: string; widthMm?: number; heightMm?: number; dxMm?: number; dyMm?: number; rotationDeg?: number; description?: string; locked?: boolean; order?: 'front' | 'back' }
+export interface RhwpPictureUpdate extends RhwpPictureRef { png?: string; widthMm?: number; heightMm?: number; dxMm?: number; dyMm?: number; rotationDeg?: number; description?: string; locked?: boolean; order?: 'front' | 'back' | 'forward' | 'backward' }
 
 /** [lily] 도형 넣기 */
 export interface RhwpShapeCreate {
