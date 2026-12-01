@@ -11,12 +11,13 @@
 import koCatalog from './locales/ko.ts';
 import enCatalog from './locales/en.ts';
 import jaCatalog from './locales/ja.ts';
-import { getLocale, registerCatalog, setLocale, type Locale } from './core.ts';
+import { getLocale, isSupportedLocale, registerCatalog, setLocale, type Locale } from './core.ts';
 import { applyI18nToDom } from './dom.ts';
 import { collectBrowserSources, resolveLocale, storeLocale } from './resolve.ts';
 
 export {
   DEFAULT_LOCALE,
+  FALLBACK_LOCALE,
   formatMessage,
   getEffectiveLocale,
   getLocale,
@@ -39,6 +40,23 @@ export { LOCALE_QUERY_PARAM, resolveLocale } from './resolve.ts';
 registerCatalog('ko', koCatalog as Record<string, string>);
 registerCatalog('en', enCatalog as Record<string, string>);
 registerCatalog('ja', jaCatalog as Record<string, string>);
+
+// [lily] 번역 대기 언어(de·es·fr·it·pt·vi) — `locales/<언어>.json`. 키는 ko 와 같고 값은 처음엔 모두 "".
+// 빈 값은 en → ko 로 물러난다(core.ts). 번역가는 JSON 의 값만 채운다(../README.md).
+// import.meta.glob 은 Vite 가 빌드 때 정적 import 로 펼친다. 번들 없이 도는 Node 테스트에는 없으므로
+// (그리고 테스트 러너의 확장자 훅이 .json 을 모르므로) 그때는 등록하지 않는다 — 화면은 en → ko.
+for (const [path, catalog] of Object.entries(pendingCatalogs())) {
+  const locale = /\/([a-z]+)\.json$/.exec(path)?.[1];
+  if (isSupportedLocale(locale)) registerCatalog(locale, catalog);
+}
+
+function pendingCatalogs(): Record<string, Record<string, string>> {
+  try {
+    return import.meta.glob<Record<string, string>>('./locales/*.json', { eager: true, import: 'default' });
+  } catch {
+    return {};
+  }
+}
 
 // 로케일도 이 시점에 정한다.
 //

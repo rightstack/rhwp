@@ -13,7 +13,20 @@ src/i18n/
   locales/ko.ts      원문 카탈로그 (생성물)
   locales/en.ts      영어 카탈로그 (생성물)
   locales/ja.ts      일본어 카탈로그 (LilyOffice 포크 추가, 원어민 검수 전 초안)
+  locales/{de,es,fr,it,pt,vi}.json
+                     번역 대기 카탈로그 (LilyOffice 포크 추가). 키는 ko.ts 와 같은 차례, 값은 처음에 모두 ""
 ```
+
+## [lily] 번역 대기 언어(de·es·fr·it·pt·vi) — 번역가용
+
+- 파일 하나 = 언어 하나: `locales/<언어>.json`. **값만 채운다.** 키 이름·차례를 바꾸거나 키를 더하고 지우지 않는다.
+- 빈 문자열 `""` = 번역 전. 화면에는 **en → ko → 키** 순으로 대신 나온다(`core.ts`). 반쯤 번역해도 깨지지 않는다.
+  같은 규칙이 ja 에도 적용된다(빠진 키는 ko 가 아니라 en).
+- `{p1}`·`{n}` 같은 자리표시자는 ko 와 같은 이름을 모두 그대로 둔다(자리 이동은 된다). `\n` 이 있는 두 줄 라벨은 번역도 두 줄 이하.
+- 검사: `node --test tests/i18n-lily-locales.test.ts`(키·차례·자리표시자). LilyOffice 저장소에서는
+  `pnpm i18n:check` · `pnpm i18n:stats` · `pnpm i18n:sync` 가 이 폴더도 함께 본다(`docs/I18N.md`).
+- 로케일 결정: `?lang=de` 처럼 임베드·확장이 넘긴 값, 또는 저장값. `public/locale-init.js` 의 목록도 같다.
+- 지금은 여섯 JSON 을 번들에 정적으로 싣는다(모듈 최상위 `t()` 상수 때문에 늦게 받기는 하지 않는다).
 
 ## 로케일은 왜 브라우저 언어를 따르지 않나
 
@@ -39,7 +52,7 @@ src/i18n/
 ## 규칙 셋
 
 **기본 로케일은 `ko` 이고, `ko` 카탈로그는 원문을 그대로 담는다.**
-폴백은 `현재 로케일 → ko → 키` 이므로, 번역이 하나도 없어도 화면은 도입 전과 같다.
+폴백은 `현재 로케일 → en → ko → 키`([lily], 현재가 ko 면 `ko → 키`) 이므로, 번역이 하나도 없어도 화면은 도입 전과 같다.
 
 **표시는 마크업에 붙는다.** `index.html` 의 요소에 `data-i18n="키"` 를 달면 그 요소의
 **직계 텍스트 노드만** 바뀐다. `textContent` 를 덮지 않는 이유는 아이콘 span 과 단축키 표시를
@@ -64,11 +77,11 @@ src/i18n/
 
 ## 언어를 추가하려면
 
-1. `locales/<코드>.ts` 를 만든다(`ko.ts` 와 같은 모양, 값만 그 언어로).
-2. `core.ts` 의 `Locale` 과 `SUPPORTED` 에 코드를 더한다.
+1. `locales/<코드>.ts` 를 만든다(`ko.ts` 와 같은 모양, 값만 그 언어로). [lily] 또는 `<코드>.json`(키만, 값 "").
+2. `core.ts` 의 `Locale` 과 `SUPPORTED`, `public/locale-init.js` 의 `supported` 에 코드를 더한다.
 3. `index.ts` 에서 그 카탈로그를 `registerCatalog` 로 등록한다.
 
-없는 키는 자동으로 원문(ko)으로 물러나므로, 일부만 번역한 상태로도 쓸 수 있다.
+없는 키·빈 값은 자동으로 en → 원문(ko)으로 물러나므로, 일부만 번역한 상태로도 쓸 수 있다.
 
 ## 이 기능을 걷어내려면
 
