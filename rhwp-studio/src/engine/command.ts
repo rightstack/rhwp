@@ -818,7 +818,14 @@ export class DeleteTextCommand implements EditCommand {
       || this.position.cellPath?.some(entry => entry.cellIndex === 65534);
     if (!isCaption && this.count > 0) {
       const target = hyperlinkTarget(this.position);
-      const context = wasm.getHyperlinkContext(target);
+      // [lily] 그림 캡션(cellIndex 0 + 그림 컨트롤)은 코어 링크 문맥이 모르는 경로("지원하지 않는 셀/글상자 경로")라
+      // 링크가 없는 것으로 보고 일반 삭제한다 — 전에는 여기서 throw 해 그림 캡션에서 Backspace·Delete 가 먹지 않았다.
+      let context: ReturnType<WasmBridge['getHyperlinkContext']>;
+      try {
+        context = wasm.getHyperlinkContext(target);
+      } catch {
+        context = { text: '', links: [] };
+      }
       if (context.links.some(link => this.position.charOffset < link.end
         && link.start < this.position.charOffset + this.count)) {
         this.fragmentId = wasm.captureDeleteRange(target.section, target.para, target.para);

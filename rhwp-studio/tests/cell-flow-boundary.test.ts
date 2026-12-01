@@ -252,6 +252,16 @@ test('#3137 repaint patch accumulator는 같은 페이지 dirty rect를 합치�
   assert.equal(accumulator.consume().focusedPagePatch, undefined);
 });
 
+test('[lily] 링크 문맥을 모르는 경로(그림 캡션)도 글자 삭제는 일반 삭제로 진행한다', () => {
+  const wasm = new FakeWasm(mutationResult(true));
+  wasm.getHyperlinkContext = () => { throw new Error('필드 오류: 지원하지 않는 셀/글상자 경로'); };
+  wasm.captureDeleteRange = () => { throw new Error('링크가 없으면 조각을 잡지 않는다'); };
+  const history = new CommandHistory();
+
+  history.execute(new DeleteTextCommand(depth1Position(1), 1, 'backward'), wasm);
+  assert.equal(wasm.calls.at(-1).name, 'delete-deferred');
+});
+
 test('flat 셀 삭제는 deferred effect를 반환하고 undo는 즉시 pagination을 사용한다', () => {
   const wasm = new FakeWasm(mutationResult(true));
   const history = new CommandHistory();
