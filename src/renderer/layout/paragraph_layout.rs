@@ -10239,16 +10239,36 @@ impl LayoutEngine {
                 // 각 줄의 텍스트에서 AutoNumber 위치를 찾아 번호로 대체
                 // HWP5/HWPX/HWP3 공통: 공백 두 개("  ") 패턴 탐색
                 for line in &mut composed.lines {
-                    for run in &mut line.runs {
-                        if let Some(pos) = run.text.find("  ") {
-                            run.text = format!(
-                                "{}{}{}",
-                                &run.text[..pos + 1],
-                                num_str,
-                                &run.text[pos + 1..]
-                            );
+                    for ri in 0..line.runs.len() {
+                        let run = &mut line.runs[ri];
+                        let Some(pos) = run.text.find("  ") else {
+                            continue;
+                        };
+                        // [lily] 번호는 모델 글자가 아니다 — 글 0자 · 표시 글(display_text)만 있는 런으로 끼운다.
+                        // 런 글에 끼우면 그 뒤 글자의 캐럿 자리(hitTest · 캐럿 좌표)가 번호 길이만큼 밀려
+                        // 캡션에서 친 글자 · Backspace 가 캐럿 한 칸 옆에 먹었다(편집 API 는 모델 자리).
+                        if run.display_text.is_none()
+                            && run.char_overlap.is_none()
+                            && run.footnote_marker.is_none()
+                        {
+                            let after = run.text.split_off(pos + 1);
+                            let mut number = run.clone();
+                            number.text = String::new();
+                            number.display_text = Some(num_str.clone());
+                            number.inserted_control_text = true;
+                            let mut rest = run.clone();
+                            rest.text = after;
+                            line.runs.insert(ri + 1, number);
+                            line.runs.insert(ri + 2, rest);
                             return;
                         }
+                        run.text = format!(
+                            "{}{}{}",
+                            &run.text[..pos + 1],
+                            num_str,
+                            &run.text[pos + 1..]
+                        );
+                        return;
                     }
                 }
             }
