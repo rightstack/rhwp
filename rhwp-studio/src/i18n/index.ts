@@ -41,7 +41,7 @@ registerCatalog('ko', koCatalog as Record<string, string>);
 registerCatalog('en', enCatalog as Record<string, string>);
 registerCatalog('ja', jaCatalog as Record<string, string>);
 
-// [lily] 번역 대기 언어(de·es·fr·it·pt·vi) — `locales/<언어>.json`. 키는 ko 와 같고 값은 처음엔 모두 "".
+// [lily] 번역 대기 언어(de·es·fr·it·pt·vi·pl·sv) — `locales/<언어>.json`. 키는 ko 와 같고 값은 처음엔 모두 "".
 // 빈 값은 en → ko 로 물러난다(core.ts). 번역가는 JSON 의 값만 채운다(../README.md).
 // import.meta.glob 은 Vite 가 빌드 때 정적 import 로 펼친다. 번들 없이 도는 Node 테스트에는 없으므로
 // (그리고 테스트 러너의 확장자 훅이 .json 을 모르므로) 그때는 등록하지 않는다 — 화면은 en → ko.

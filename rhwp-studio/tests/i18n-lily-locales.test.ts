@@ -1,4 +1,4 @@
-// [lily] 번역 대기 언어(de·es·fr·it·pt·vi) JSON 카탈로그와 en → ko 폴백.
+// [lily] 번역 대기 언어(de·es·fr·it·pt·vi·pl·sv) JSON 카탈로그와 en → ko 폴백.
 // 키 짝 맞춤은 이 파일이 지킨다 — 번역가가 값만 채우고 키·차례를 건드리지 않았는지.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,7 +20,7 @@ import { resolveLocale } from '../src/i18n/resolve.ts';
 import ko from '../src/i18n/locales/ko.ts';
 
 const rootDir = dirname(dirname(fileURLToPath(import.meta.url)));
-const PENDING = ['de', 'es', 'fr', 'it', 'pt', 'vi'] as const;
+const PENDING = ['de', 'es', 'fr', 'it', 'pt', 'vi', 'pl', 'sv'] as const;
 const placeholders = (s: string) => (s.match(/\{[^}]*\}/g) ?? []).sort().join(',');
 
 function withCatalogs(fn: () => void): void {
@@ -44,7 +44,7 @@ for (const loc of PENDING) {
   });
 }
 
-test('여섯 언어를 지원 로케일로 받는다(?lang=·저장값)', () => {
+test('여덟 언어를 지원 로케일로 받는다(?lang=·저장값)', () => {
   for (const loc of PENDING) {
     assert.ok(isSupportedLocale(loc));
     assert.equal(normalizeLocale(`${loc}-XX`), loc);

@@ -6,7 +6,7 @@
  *  2. 폴백은 현재 로케일 → 'en' → 'ko' → 키 문자열 순이다(현재 로케일이 ko 면 ko → 키).
  *     ko 가 원문을 담으므로 마지막 단계에서 항상 원래 한국어가 나온다.
  *     [lily] 번역 카탈로그의 빈 문자열 "" 은 '번역 전' 이다 — 없는 키와 같게 다음 단계로 물러난다.
- *     그래서 키만 있고 값이 비어 있는 언어 파일(de·es·fr·it·pt·vi)도 영어 화면으로 바로 쓸 수 있다.
+ *     그래서 키만 있고 값이 비어 있는 언어 파일(de·es·fr·it·pt·vi·pl·sv)도 영어 화면으로 바로 쓸 수 있다.
  *  3. 번역이 하나도 없어도 화면은 원문 그대로여야 한다(무회귀).
  */
 
@@ -14,7 +14,7 @@
 export type Catalog = Readonly<Record<string, string>>;
 
 /** 지원 로케일. 늘어나면 여기에 추가한다. */
-export type Locale = 'ko' | 'en' | 'ja' | 'de' | 'es' | 'fr' | 'it' | 'pt' | 'vi';
+export type Locale = 'ko' | 'en' | 'ja' | 'de' | 'es' | 'fr' | 'it' | 'pt' | 'vi' | 'pl' | 'sv';
 
 /** 최종 기본값. 원문 로케일이기도 하다. */
 export const DEFAULT_LOCALE: Locale = 'ko';
@@ -22,7 +22,7 @@ export const DEFAULT_LOCALE: Locale = 'ko';
 /** [lily] 원문(ko) 다음 폴백. 번역이 빠진 키는 영어로 보인다. */
 export const FALLBACK_LOCALE: Locale = 'en';
 
-const SUPPORTED: readonly Locale[] = ['ko', 'en', 'ja', 'de', 'es', 'fr', 'it', 'pt', 'vi'];
+const SUPPORTED: readonly Locale[] = ['ko', 'en', 'ja', 'de', 'es', 'fr', 'it', 'pt', 'vi', 'pl', 'sv'];
 
 /**
  * 문자열 파라미터. 이름 자리표시자 `{name}` 으로 치환한다.

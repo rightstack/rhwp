@@ -13,11 +13,11 @@ src/i18n/
   locales/ko.ts      원문 카탈로그 (생성물)
   locales/en.ts      영어 카탈로그 (생성물)
   locales/ja.ts      일본어 카탈로그 (LilyOffice 포크 추가, 원어민 검수 전 초안)
-  locales/{de,es,fr,it,pt,vi}.json
+  locales/{de,es,fr,it,pt,vi,pl,sv}.json
                      번역 대기 카탈로그 (LilyOffice 포크 추가). 키는 ko.ts 와 같은 차례, 값은 처음에 모두 ""
 ```
 
-## [lily] 번역 대기 언어(de·es·fr·it·pt·vi) — 번역가용
+## [lily] 번역 대기 언어(de·es·fr·it·pt·vi·pl·sv) — 번역가용
 
 - 파일 하나 = 언어 하나: `locales/<언어>.json`. **값만 채운다.** 키 이름·차례를 바꾸거나 키를 더하고 지우지 않는다.
 - 빈 문자열 `""` = 번역 전. 화면에는 **en → ko → 키** 순으로 대신 나온다(`core.ts`). 반쯤 번역해도 깨지지 않는다.
